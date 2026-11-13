@@ -1,0 +1,75 @@
+<mujoco model="stretch trash scene">
+  <include file="stretch.xml"/>
+  <include file="docking_station.xml"/>
+
+  <statistic center="0 0 .75" extent="1.2" meansize="0.05"/>
+
+  <visual>
+    <headlight diffuse="0.6 0.6 0.6" ambient="0.3 0.3 0.3" specular="0 0 0"/>
+    <rgba haze="0.15 0.25 0.35 1"/>
+    <global azimuth="-120" elevation="-20"/>
+  </visual>
+
+  <asset>
+    <material name="floor" rgba=".1 .1 .1 1" reflectance="0.1"/>
+    <texture type="2d" name="wood" file="wood.png"/>
+    <material name="wood" texture="wood"/>
+    <material name="object" rgba=".2 .2 .2 1"/>
+    <texture type="skybox" builtin="gradient" rgb1="0.44 0.80 1.00" rgb2="1 1 1" width="512" height="3072"/>
+
+    <material name="bottle_mat" rgba="0.6 0.85 1 0.6"/>
+    <material name="can_mat"    rgba="0.8 0.1 0.1 1"/>
+    <material name="block_mat"  rgba="0.2 0.3 0.9 1"/>
+    <material name="orange_mat" rgba="1 0.55 0 1"/>
+    <material name="bin_mat"    rgba="0.2 0.4 0.2 1"/>
+  </asset>
+
+  <default>
+    <default class="trash">
+      <geom condim="4" friction="1.0 0.01 0.001" solref="0.01 1" solimp="0.95 0.99 0.001"/>
+    </default>
+  </default>
+
+  <worldbody>
+    <light pos="0 0 1.5" dir="0 0 -1" directional="true"/>
+    <geom name="floor" size="0 0 0.05" type="plane" material="floor"/>
+
+    <!-- ===== Trash (all on the floor, robot starts at origin facing +x) ===== -->
+
+    <!-- Plastic bottle: 6.6 cm wide, ~24 cm tall, 25 g -->
+    <body name="bottle" pos="1.2 0.6 0.111">
+      <freejoint/>
+      <geom name="bottle_body" class="trash" type="cylinder" size="0.033 0.09" mass="0.022" material="bottle_mat"/>
+      <geom name="bottle_neck" class="trash" type="cylinder" size="0.013 0.02" pos="0 0 0.11" mass="0.003" material="bottle_mat"/>
+    </body>
+
+    <!-- Soda can: 6.6 cm wide, 12.2 cm tall, 15 g -->
+    <body name="can" pos="1.4 -0.5 0.062">
+      <freejoint/>
+      <geom name="can_geom" class="trash" type="cylinder" size="0.033 0.061" mass="0.015" material="can_mat"/>
+    </body>
+
+    <!-- Block: 6 cm cube, 50 g -->
+    <body name="block" pos="0.9 -1.1 0.031">
+      <freejoint/>
+      <geom name="block_geom" class="trash" type="box" size="0.03 0.03 0.03" mass="0.05" material="block_mat"/>
+    </body>
+
+    <!-- Orange: 7.6 cm diameter, 150 g -->
+    <body name="orange" pos="1.8 0.1 0.039">
+      <freejoint/>
+      <geom name="orange_geom" class="trash" type="sphere" size="0.038" mass="0.15" material="orange_mat"/>
+    </body>
+
+    <!-- ===== Bin: open top, 40x40x40 cm, fixed in place ===== -->
+    <body name="bin" pos="0.5 1.6 0">
+      <geom name="bin_floor"   type="box" size="0.20 0.20 0.005" pos="0 0 0.005"    material="bin_mat"/>
+      <geom name="bin_wall_px" type="box" size="0.005 0.20 0.20" pos=" 0.20 0 0.2"  material="bin_mat"/>
+      <geom name="bin_wall_nx" type="box" size="0.005 0.20 0.20" pos="-0.20 0 0.2"  material="bin_mat"/>
+      <geom name="bin_wall_py" type="box" size="0.20 0.005 0.20" pos="0  0.20 0.2"  material="bin_mat"/>
+      <geom name="bin_wall_ny" type="box" size="0.20 0.005 0.20" pos="0 -0.20 0.2"  material="bin_mat"/>
+      <site name="bin_target" pos="0 0 0.45" size="0.01" rgba="0 1 0 0.3"/>
+    </body>
+  </worldbody>
+</mujoco>
+
