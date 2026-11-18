@@ -10,6 +10,8 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
+from trash_robot.config import TARGETS
+
 RAW_W, RAW_H, FOVY_DEG = 424, 240, 42   # head camera render size / vertical fov in the sim
 
 
@@ -33,8 +35,11 @@ COLOURS = {
     "orange": [((10, 150, 60), (30, 255, 255))],
     "block":  [((108, 120, 60), (126, 255, 255))],                                 # saturated blue
     "bottle": [((84, 35, 65), (106, 150, 255))],                                   # pale translucent blue
+    # Real pencil case, measured H=178 S=192 V=240 on the head camera. Red: wraps around 179 -> 0.
+    "pencil_case": [((170, 110, 110), (179, 255, 255)), ((0, 110, 110), (4, 255, 255))],
 }
-RADIUS = {"bottle": 0.033, "can": 0.033, "orange": 0.038, "block": 0.03}           # m
+RADIUS = {"bottle": 0.033, "can": 0.033, "orange": 0.038, "block": 0.03,          # m: floor contact
+          "pencil_case": 0.04}                                                     # -> centre
 
 
 @dataclass
@@ -44,14 +49,24 @@ class Detection:
     xy: np.ndarray      # position on the floor, world frame (m)
 
 
-def find_blobs(bgr: np.ndarray) -> list[tuple[str, tuple]]:
-    """(class, box) for each coloured blob in an upright BGR image."""
+_KERNEL = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
+
+
+def colour_mask(bgr: np.ndarray, cls: str) -> np.ndarray:
+    """0/255 mask of pixels in the colour range of `cls`, speckle removed."""
     hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
-    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
+    mask = np.zeros(hsv.shape[:2], np.uint8)
+    for lo, hi in COLOURS[cls]:
+        mask |= cv2.inRange(hsv, np.array(lo, np.uint8), np.array(hi, np.uint8))
+    return cv2.morphologyEx(mask, cv2.MORPH_OPEN, _KERNEL)
+
+
+def find_blobs(bgr: np.ndarray, classes=None) -> list[tuple[str, tuple]]:
+    """(class, box) for each coloured blob in an upright BGR image. classes defaults to config.TARGETS."""
+    kernel = _KERNEL
     found = []
-    for cls, ranges in COLOURS.items():
-        mask = sum(cv2.inRange(hsv, np.array(lo, np.uint8), np.array(hi, np.uint8)) for lo, hi in ranges)
-        mask = cv2.morphologyEx(mask.astype(np.uint8), cv2.MORPH_OPEN, kernel)  # remove speckle
+    for cls in (TARGETS if classes is None else classes):
+        mask = colour_mask(bgr, cls)
         # Generous dilation joins pieces of one object (the bottle's near-white cap splits it in two).
         mask = cv2.dilate(mask, kernel, iterations=4)
         n, _, stats, _ = cv2.connectedComponentsWithStats(mask)
@@ -78,9 +93,10 @@ def floor_position(box: tuple, cls: str, T_world_cam: np.ndarray,
     return hit + ray[:2] / np.linalg.norm(ray[:2]) * RADIUS[cls]
 
 
-def detect(bgr: np.ndarray, T_world_cam: np.ndarray, cam: Intrinsics = SIM_CAMERA) -> list[Detection]:
+def detect(bgr: np.ndarray, T_world_cam: np.ndarray, cam: Intrinsics = SIM_CAMERA,
+           classes=None) -> list[Detection]:
     out = []
-    for cls, box in find_blobs(bgr):
+    for cls, box in find_blobs(bgr, classes):
         xy = floor_position(box, cls, T_world_cam, cam)
         if xy is not None:
             out.append(Detection(cls, box, xy))

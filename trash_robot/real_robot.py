@@ -1,4 +1,4 @@
-"""Talks to the real Stretch: stretch_body for the head and base, pyrealsense2 for the head camera.
+"""Talks to the real Stretch: stretch_body for the joints, pyrealsense2 for the head and gripper cameras.
 
 Same interface as the sim Robot (robot.py), so approach.py runs unchanged with --real.
 Don't run this while the ROS driver (stretch_driver / any stretch_core launch) or a RealSense ROS node
@@ -17,7 +17,8 @@ from trash_robot import vision
 from trash_robot.config import HEAD_TILT
 from trash_robot.motion import Driver
 
-CAMERA_LINK = "camera_color_optical_frame"
+HEAD_CAMERA_LINK = "camera_color_optical_frame"
+GRIPPER_CAMERA_LINK = "gripper_camera_color_optical_frame"
 
 
 # --- Camera pose from the robot's own (calibrated) URDF ------------------------------------------
@@ -56,10 +57,10 @@ def _rot_axis(axis, q):
     return np.eye(3) + math.sin(q) * K + (1 - math.cos(q)) * K @ K
 
 
-class CameraFK:
-    """Forward kinematics from base_link to the camera, parsed straight from the URDF (no deps)."""
+class LinkFK:
+    """Forward kinematics from base_link to one link, parsed straight from the URDF (no deps)."""
 
-    def __init__(self, urdf_path, link=CAMERA_LINK):
+    def __init__(self, urdf_path, link):
         joints = {j.find("child").get("link"): j for j in ET.parse(urdf_path).getroot().findall("joint")}
         chain, l = [], link
         while l in joints:
@@ -76,12 +77,9 @@ class CameraFK:
         if l != "base_link":
             raise ValueError(f"{link} doesn't connect to base_link in {urdf_path}")
         self.chain = chain[::-1]
-        names = {c[0] for c in self.chain}
-        if not {"joint_head_pan", "joint_head_tilt"} <= names:
-            raise ValueError(f"head joints not between base_link and {link} in {urdf_path}")
 
     def transform(self, q):
-        """4x4 pose of the camera in base_link; q maps joint names (e.g. joint_head_pan) to positions."""
+        """4x4 pose of the link in base_link; q maps URDF joint names (joint_head_pan, ...) to positions."""
         T = np.eye(4)
         for name, typ, T_origin, axis in self.chain:
             T = T @ T_origin
@@ -96,35 +94,62 @@ class CameraFK:
         return T
 
 
-# --- Head camera (D435i) ------------------------------------------------------------------------
+# --- RealSense cameras -----------------------------------------------------------------------------
 
-class HeadCamera:
-    """Colour stream of the head D435i at the sim's resolution, so blob size thresholds still fit."""
+class RealSenseCamera:
+    """One RealSense, picked by model name (head = D435i, gripper = D405)."""
 
-    def __init__(self, width=vision.RAW_W, height=vision.RAW_H, fps=30):
+    def __init__(self, model, width, height, fps=30, depth=False, upright=False):
         import pyrealsense2 as rs
-        devs = [d for d in rs.context().query_devices() if "D435" in d.get_info(rs.camera_info.name)]
+        devs = [d for d in rs.context().query_devices() if model in d.get_info(rs.camera_info.name)]
         if not devs:
-            raise RuntimeError("No D435i found. Is a ROS realsense node holding it? (rs-enumerate-devices)")
+            raise RuntimeError(f"No {model} found. Is a ROS realsense node holding it? (rs-enumerate-devices -s)")
         cfg = rs.config()
-        cfg.enable_device(devs[0].get_info(rs.camera_info.serial_number))   # not the gripper's D405
+        cfg.enable_device(devs[0].get_info(rs.camera_info.serial_number))
         cfg.enable_stream(rs.stream.color, width, height, rs.format.bgr8, fps)
+        if depth:
+            cfg.enable_stream(rs.stream.depth, width, height, rs.format.z16, fps)
         self.pipe = rs.pipeline()
         profile = self.pipe.start(cfg)
         i = profile.get_stream(rs.stream.color).as_video_stream_profile().get_intrinsics()
         self.intrinsics = vision.Intrinsics(i.width, i.height, i.fx, i.fy, i.ppx, i.ppy)
+        self.upright = upright
+        self.align = rs.align(rs.stream.color) if depth else None
+        self.depth_scale = profile.get_device().first_depth_sensor().get_depth_scale() if depth else None
         for _ in range(30):          # let auto-exposure settle
             self.pipe.wait_for_frames()
 
-    def read(self):
-        """Latest upright BGR image (raw rotated 90 deg clockwise, as in the sim)."""
+    def _frames(self):
         for _ in range(3):           # drop buffered frames so we get one taken now
             frames = self.pipe.wait_for_frames()
-        raw = np.asanyarray(frames.get_color_frame().get_data())
-        return np.ascontiguousarray(cv2.rotate(raw, cv2.ROTATE_90_CLOCKWISE))
+        return self.align.process(frames) if self.align else frames
+
+    def read(self):
+        """Latest BGR image. Head camera: upright (raw rotated 90 deg clockwise, as in the sim)."""
+        img = np.asanyarray(self._frames().get_color_frame().get_data())
+        if self.upright:
+            img = cv2.rotate(img, cv2.ROTATE_90_CLOCKWISE)
+        return np.ascontiguousarray(img)
+
+    def read_rgbd(self):
+        """(BGR image, depth in metres aligned to it), unrotated, so pixels match self.intrinsics."""
+        f = self._frames()
+        img = np.ascontiguousarray(np.asanyarray(f.get_color_frame().get_data()))
+        depth = np.asanyarray(f.get_depth_frame().get_data()).astype(np.float32) * self.depth_scale
+        return img, depth
 
     def close(self):
         self.pipe.stop()
+
+
+def HeadCamera():
+    """Head D435i colour at the sim's resolution, so blob size thresholds still fit."""
+    return RealSenseCamera("D435", vision.RAW_W, vision.RAW_H, upright=True)
+
+
+def GripperCamera():
+    """Gripper D405: colour + aligned depth (good from ~7 cm to ~50 cm)."""
+    return RealSenseCamera("D405", 640, 480, fps=15, depth=True)
 
 
 # --- Robot ----------------------------------------------------------------------------------------
@@ -136,17 +161,18 @@ class RealRobot(Driver):
     def __init__(self, headless=False):
         import stretch_body.robot
         self.r = stretch_body.robot.Robot()
-        self.fk = CameraFK(find_urdf())
+        self.urdf = find_urdf()
+        self._fk = {}
         self.cam = None
+        self.gcam = None
         self.camera = None
 
     def start(self):
         if not self.r.startup():
             raise RuntimeError("stretch_body startup failed. Another process may hold the robot: "
                                "run stretch_free_robot_process.py")
-        is_homed = getattr(self.r, "is_homed", None) or getattr(self.r, "is_calibrated", None)
-        if is_homed is not None and not is_homed():
-            print("Warning: robot isn't homed (run stretch_robot_home.py). Base and head still work.")
+        if not self.homed():
+            print("Warning: robot isn't homed (run stretch_robot_home.py). Base and head work; the arm won't.")
         self.cam = HeadCamera()
         self.camera = self.cam.intrinsics
         if not self.move_head(pan=0.0, tilt=HEAD_TILT):
@@ -156,9 +182,14 @@ class RealRobot(Driver):
         try:
             self.set_base_velocity(0.0, 0.0)
         finally:
-            if self.cam is not None:
-                self.cam.close()
+            for c in (self.cam, self.gcam):
+                if c is not None:
+                    c.close()
             self.r.stop()
+
+    def homed(self):
+        is_homed = getattr(self.r, "is_homed", None) or getattr(self.r, "is_calibrated", None)
+        return is_homed is None or bool(is_homed())
 
     def now(self):
         return time.monotonic()
@@ -166,9 +197,16 @@ class RealRobot(Driver):
     def is_running(self):
         return not self.r.pimu.status.get("runstop_event", False)
 
+    # --- base / head ---
+
     def set_base_velocity(self, v, w):
         self.r.base.set_velocity(v, w)
         self.r.push_command()
+
+    def pose(self):
+        """Wheel odometry (x, y, theta); zero where the robot was when this program started."""
+        b = self.r.base.status
+        return np.array([b["x"], b["y"], b["theta"]])
 
     def _head(self, joint):
         return self.r.head.status[joint]["pos"]
@@ -180,18 +218,85 @@ class RealRobot(Driver):
         return self.wait(lambda: abs(self._head("head_pan") - pan) < 0.04
                          and (tilt is None or abs(self._head("head_tilt") - tilt) < 0.04), timeout=5)
 
-    def snapshot(self):
-        """(upright BGR image, 4x4 camera pose in the odometry frame). Call while standing still."""
-        time.sleep(0.2)              # let the head/base settle
-        img = self.cam.read()
-        q = {"joint_head_pan": self._head("head_pan"), "joint_head_tilt": self._head("head_tilt")}
+    # --- kinematics ---
+
+    def joints(self):
+        """Current joint positions, keyed by URDF joint name."""
+        eoa = self.r.end_of_arm.status
+        arm = self.r.arm.status["pos"]
+        q = {"joint_lift": self.r.lift.status["pos"],
+             "joint_head_pan": self._head("head_pan"), "joint_head_tilt": self._head("head_tilt"),
+             "joint_wrist_yaw": eoa["wrist_yaw"]["pos"], "joint_wrist_pitch": eoa["wrist_pitch"]["pos"],
+             "joint_wrist_roll": eoa["wrist_roll"]["pos"]}
+        q.update({f"joint_arm_l{i}": arm / 4 for i in range(4)})   # telescoping: 4 equal segments
+        return q
+
+    def T_base(self, link, q=None):
+        """4x4 pose of a URDF link in the base frame (at the current joints, or at q)."""
+        if link not in self._fk:
+            self._fk[link] = LinkFK(self.urdf, link)
+        return self._fk[link].transform(self.joints() if q is None else q)
+
+    def _world(self, T_base_link):
         x, y, th = self.pose()
         base = np.eye(4)
         c, s = np.cos(th), np.sin(th)
         base[:2, :2], base[:2, 3] = [[c, -s], [s, c]], (x, y)
-        return img, base @ self.fk.transform(q)
+        return base @ T_base_link
 
-    def pose(self):
-        """Wheel odometry (x, y, theta); zero where the robot was when this program started."""
-        b = self.r.base.status
-        return np.array([b["x"], b["y"], b["theta"]])
+    def snapshot(self):
+        """(upright head image, 4x4 head camera pose in the odometry frame). Call while standing still."""
+        time.sleep(0.2)              # let the head/base settle
+        img = self.cam.read()
+        return img, self._world(self.T_base(HEAD_CAMERA_LINK))
+
+    def gripper_snapshot(self):
+        """(BGR, depth m, 4x4 gripper camera pose in the base frame). Starts the D405 on first use."""
+        if self.gcam is None:
+            self.gcam = GripperCamera()
+        time.sleep(0.2)
+        img, depth = self.gcam.read_rgbd()
+        return img, depth, self.T_base(GRIPPER_CAMERA_LINK)
+
+    # --- arm ---
+
+    def _wait_joint(self, get, goal, tol, timeout):
+        """Wait until a joint reaches goal, or stops moving (e.g. it hit something). True if reached."""
+        t0, last, still_since = self.now(), get(), None
+        while self.is_running() and self.now() - t0 < timeout:
+            pos = get()
+            if abs(pos - goal) < tol:
+                return True
+            if abs(pos - last) > 0.002:
+                last, still_since = pos, None
+            elif still_since is None:
+                still_since = self.now()
+            elif self.now() - still_since > 0.7 and self.now() - t0 > 1.0:
+                return False
+            time.sleep(0.02)
+        return False
+
+    def lift_to(self, z):
+        self.r.lift.move_to(float(z))
+        self.r.push_command()
+        return self._wait_joint(lambda: self.r.lift.status["pos"], z, 0.01, timeout=15)
+
+    def arm_to(self, ext):
+        self.r.arm.move_to(float(ext))
+        self.r.push_command()
+        return self._wait_joint(lambda: self.r.arm.status["pos"], ext, 0.01, timeout=15)
+
+    def wrist(self, **goals):
+        """e.g. wrist(wrist_yaw=0, wrist_pitch=-1.57, wrist_roll=0). Moves together, waits for all."""
+        for joint, goal in goals.items():
+            self.r.end_of_arm.move_to(joint, float(goal))
+        return all([self._wait_joint(lambda j=j: self.r.end_of_arm.status[j]["pos"], g, 0.05, timeout=8)
+                    for j, g in goals.items()])
+
+    def gripper(self, pos):
+        self.r.end_of_arm.move_to("stretch_gripper", float(pos))
+        self._wait_joint(self.gripper_pos, pos, 3.0, timeout=5)   # stops early when it closes on something
+        return self.gripper_pos()
+
+    def gripper_pos(self):
+        return self.r.end_of_arm.status["stretch_gripper"]["pos"]

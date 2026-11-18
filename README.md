@@ -1,7 +1,9 @@
 # Trash-picking Stretch robot
 Stretch (MuJoCo sim) finds a plastic bottle, can, block and orange, picks each up, and throws it in the bin.
 
-Current stage: **walk up to the closest piece of trash and stop** (no grasping yet).
+Current stage (real robot): **find the pencil case, park with it on the arm side, pick it up.**
+Detection only looks for `config.TARGETS` (now just `pencil_case`); the sim objects are still in
+`vision.COLOURS` for the sim tests.
 
 ## Run
     python3 -m trash_robot.approach                              # with the MuJoCo viewer (run on the VM desktop)
@@ -9,9 +11,11 @@ Current stage: **walk up to the closest piece of trash and stop** (no grasping y
 
 ### On the real Stretch
     cd ~/ament_ws/src/trash-robot                                # run from the repo root
-    python3 -m trash_robot.capture                               # live camera + HSV picker, for tuning colours
+    python3 -m trash_robot.capture                               # live head camera + HSV picker
+    python3 -m trash_robot.capture --gripper                     # same for the gripper D405 (+ depth)
     python3 -m trash_robot.approach --real --look-only           # scan and print detections, no driving
-    python3 -m trash_robot.approach --real                       # scan, then drive to the closest object
+    python3 -m trash_robot.approach --real                       # scan, drive, park with it on the arm side
+    python3 -m trash_robot.approach --real --grasp               # ... then pick it up
 
 Needs `stretch_body` and `pyrealsense2` (both preinstalled on the robot), not `stretch_mujoco`.
 Don't run it while the ROS driver or a RealSense ROS node is up. Positions are in the wheel-odometry
@@ -29,7 +33,11 @@ The scene is symlinked into the installed `stretch_mujoco` package's `models/` d
 - `motion.py`: base driving (turn to face, drive to a point) shared by both.
 - `capture.py`: live view of the real head camera; click to print HSV, `s` to save a frame.
 - `approach.py`: pan the head right/centre/left, pick the closest object, drive to 1 m, look again,
-  drive to 0.5 m, stop.
+  get to 0.45 m, turn 90 deg so it's on the right (the arm side) and line it up with the arm.
+- `grasp.py`: head camera hands over to the gripper camera. Hover the gripper (pointing down) over
+  the head camera's estimate, then use the D405's colour + depth to correct the arm/base by the
+  remaining error, roll the wrist across the object's short side, lower, close, lift.
+  Saves what the gripper camera saw to `captures/`.
 - `config.py`: distances and head angles.
 
 ## Tests
