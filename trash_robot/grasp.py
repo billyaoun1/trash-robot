@@ -48,19 +48,17 @@ class Seen:
 def locate(robot, cls, save_debug=True) -> Seen | None:
     """Find `cls` in the gripper camera and place it in 3D (base frame) using depth."""
     img, depth, T = robot.gripper_snapshot()
-    mask = vision.colour_mask(img, cls)
-    n, labels, stats, _ = cv2.connectedComponentsWithStats(mask)
+    obj = vision.object_mask(img, cls)          # patches merged, holes filled
     if save_debug:
         DEBUG_DIR.mkdir(exist_ok=True)
         stamp = time.strftime("%Y%m%d_%H%M%S")
         cv2.imwrite(str(DEBUG_DIR / f"gripper_{stamp}.png"), img)
-        cv2.imwrite(str(DEBUG_DIR / f"gripper_{stamp}_mask.png"), mask)
-    if n <= 1:
+        cv2.imwrite(str(DEBUG_DIR / f"gripper_{stamp}_mask.png"), vision.colour_mask(img, cls))
+        if obj is not None:
+            cv2.imwrite(str(DEBUG_DIR / f"gripper_{stamp}_object.png"), obj)
+    if obj is None:
         return None
-    k = 1 + int(np.argmax(stats[1:, cv2.CC_STAT_AREA]))     # biggest blob
-    if stats[k, cv2.CC_STAT_AREA] < 200:
-        return None
-    vs, us = np.nonzero(labels == k)
+    vs, us = np.nonzero(obj)
     z = depth[vs, us]
     ok = (z > 0.07) & (z < 1.0)                               # D405 range; 0 = no depth
     if ok.sum() < 50:

@@ -35,8 +35,9 @@ COLOURS = {
     "orange": [((10, 150, 60), (30, 255, 255))],
     "block":  [((108, 120, 60), (126, 255, 255))],                                 # saturated blue
     "bottle": [((84, 35, 65), (106, 150, 255))],                                   # pale translucent blue
-    # Real pencil case, measured H=178 S=192 V=240 on the head camera. Red: wraps around 179 -> 0.
-    "pencil_case": [((170, 110, 110), (179, 255, 255)), ((0, 110, 110), (4, 255, 255))],
+    # Real pencil case: H=178 S=192 V=240 (head camera), H=5 S=157 V=243 in the middle (gripper
+    # camera). Red wraps around 179 -> 0, so two ranges.
+    "pencil_case": [((168, 100, 100), (179, 255, 255)), ((0, 100, 100), (10, 255, 255))],
 }
 RADIUS = {"bottle": 0.033, "can": 0.033, "orange": 0.038, "block": 0.03,          # m: floor contact
           "pencil_case": 0.04}                                                     # -> centre
@@ -70,10 +71,50 @@ def find_blobs(bgr: np.ndarray, classes=None) -> list[tuple[str, tuple]]:
         # Generous dilation joins pieces of one object (the bottle's near-white cap splits it in two).
         mask = cv2.dilate(mask, kernel, iterations=4)
         n, _, stats, _ = cv2.connectedComponentsWithStats(mask)
-        for x, y, w, h, area in stats[1:]:
-            if area >= 20 and w < bgr.shape[1] / 2:            # tiny = noise, very wide = sky
-                found.append((cls, (x + 4, y + 4, x + w - 4, y + h - 4)))  # undo dilation
+        boxes = [(x + 4, y + 4, x + w - 4, y + h - 4)                   # undo dilation
+                 for x, y, w, h, area in stats[1:] if area >= 20 and w < bgr.shape[1] / 2]  # noise / sky
+        found += [(cls, b) for b in merge_boxes(boxes)]
     return found
+
+
+def merge_boxes(boxes, gap=6):
+    """Merge boxes that overlap or are within `gap` px: patches of one object become one box."""
+    boxes = [list(b) for b in boxes]
+    merged = True
+    while merged:
+        merged = False
+        for i in range(len(boxes)):
+            for j in range(i + 1, len(boxes)):
+                a, b = boxes[i], boxes[j]
+                if a[0] - gap <= b[2] and b[0] - gap <= a[2] and a[1] - gap <= b[3] and b[1] - gap <= a[3]:
+                    boxes[i] = [min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3])]
+                    del boxes[j]
+                    merged = True
+                    break
+            if merged:
+                break
+    return [tuple(b) for b in boxes]
+
+
+def object_mask(bgr: np.ndarray, cls: str, min_area=200) -> np.ndarray | None:
+    """Close-up camera (gripper): one filled mask of the biggest `cls` object, or None.
+
+    Patches of one object (glare, seams, shadows split the colour mask) are joined by a closing
+    sized to the image, and holes inside the outline are filled, so the centre and long axis come
+    from the whole object, not its biggest fragment.
+    """
+    mask = colour_mask(bgr, cls)
+    k = max(5, int(0.03 * max(bgr.shape[:2])) | 1)                      # ~19 px at 640x480
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
+    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    if not contours:
+        return None
+    biggest = max(contours, key=cv2.contourArea)
+    if cv2.contourArea(biggest) < min_area:
+        return None
+    out = np.zeros_like(mask)
+    cv2.drawContours(out, [biggest], -1, 255, thickness=cv2.FILLED)    # filled: no holes
+    return out
 
 
 def floor_position(box: tuple, cls: str, T_world_cam: np.ndarray,

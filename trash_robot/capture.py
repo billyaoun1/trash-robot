@@ -15,6 +15,7 @@ from pathlib import Path
 import cv2
 
 from trash_robot import vision
+from trash_robot.config import TARGETS
 from trash_robot.real_robot import GripperCamera, HeadCamera
 
 OUT = Path(__file__).resolve().parent.parent / "captures"
@@ -44,7 +45,18 @@ def main():
                 img = cam.read()
             frame["img"] = img
             shown = img.copy()
-            for cls, (x0, y0, x1, y1) in vision.find_blobs(img):
+            if args.gripper:   # what grasp.locate uses: one merged, filled outline per target
+                for cls in TARGETS:
+                    obj = vision.object_mask(img, cls)
+                    if obj is None:
+                        continue
+                    contours, _ = cv2.findContours(obj, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+                    cv2.drawContours(shown, contours, -1, (0, 255, 0), 2)
+                    vs, us = obj.nonzero()
+                    cv2.drawMarker(shown, (int(us.mean()), int(vs.mean())), (0, 255, 0), cv2.MARKER_CROSS, 20, 2)
+                    cv2.putText(shown, cls, (int(us.min()), max(int(vs.min()) - 5, 12)),
+                                cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 0), 1)
+            for cls, (x0, y0, x1, y1) in ([] if args.gripper else vision.find_blobs(img)):
                 cv2.rectangle(shown, (int(x0), int(y0)), (int(x1), int(y1)), (0, 255, 0), 1)
                 cv2.putText(shown, cls, (int(x0), max(int(y0) - 3, 10)), cv2.FONT_HERSHEY_SIMPLEX, 0.35, (0, 255, 0), 1)
             cv2.imshow(name, shown)
