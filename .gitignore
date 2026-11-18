@@ -5,3 +5,8 @@ build/
 install/
 log/
 *.mp4
+datasets/
+runs/
+models/
+*.pt
+MUJOCO_LOG.TXT
