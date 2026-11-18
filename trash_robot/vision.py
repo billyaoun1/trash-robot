@@ -12,6 +12,21 @@ import numpy as np
 
 RAW_W, RAW_H, FOVY_DEG = 424, 240, 42   # head camera render size / vertical fov in the sim
 
+
+@dataclass(frozen=True)
+class Intrinsics:
+    """Pinhole model of the *raw* (sideways) image."""
+    w: int
+    h: int
+    fx: float
+    fy: float
+    cx: float
+    cy: float
+
+
+_F = 0.5 * RAW_H / math.tan(math.radians(FOVY_DEG) / 2)
+SIM_CAMERA = Intrinsics(RAW_W, RAW_H, _F, _F, RAW_W / 2, RAW_H / 2)
+
 # HSV ranges (OpenCV hue 0-179), measured on renders of the scene. Floor/robot have ~0 saturation.
 COLOURS = {
     "can":    [((0, 120, 50), (8, 255, 255)), ((172, 120, 50), (179, 255, 255))],  # red wraps around
@@ -46,27 +61,27 @@ def find_blobs(bgr: np.ndarray) -> list[tuple[str, tuple]]:
     return found
 
 
-def floor_position(box: tuple, cls: str, T_world_cam: np.ndarray) -> np.ndarray | None:
+def floor_position(box: tuple, cls: str, T_world_cam: np.ndarray,
+                   cam: Intrinsics = SIM_CAMERA) -> np.ndarray | None:
     """Where an object on the floor is, from where its box sits in the image.
 
     The bottom of the box is where the object touches the floor. Cast the camera ray through that
     pixel down to the floor (z = 0), then step on by the object's radius to reach its centre.
     """
     x0, y0, x1, y1 = box
-    u, v = y1, RAW_H - (x0 + x1) / 2          # upright bottom-centre -> raw pixel
-    f = 0.5 * RAW_H / math.tan(math.radians(FOVY_DEG) / 2)
-    ray = T_world_cam[:3, :3] @ np.array([(u - RAW_W / 2) / f, (v - RAW_H / 2) / f, 1.0])
-    cam = T_world_cam[:3, 3]
+    u, v = y1, cam.h - (x0 + x1) / 2          # upright bottom-centre -> raw pixel
+    ray = T_world_cam[:3, :3] @ np.array([(u - cam.cx) / cam.fx, (v - cam.cy) / cam.fy, 1.0])
+    origin = T_world_cam[:3, 3]
     if ray[2] >= 0:                           # pointing at or above the horizon
         return None
-    hit = cam[:2] + ray[:2] * (-cam[2] / ray[2])
+    hit = origin[:2] + ray[:2] * (-origin[2] / ray[2])
     return hit + ray[:2] / np.linalg.norm(ray[:2]) * RADIUS[cls]
 
 
-def detect(bgr: np.ndarray, T_world_cam: np.ndarray) -> list[Detection]:
+def detect(bgr: np.ndarray, T_world_cam: np.ndarray, cam: Intrinsics = SIM_CAMERA) -> list[Detection]:
     out = []
     for cls, box in find_blobs(bgr):
-        xy = floor_position(box, cls, T_world_cam)
+        xy = floor_position(box, cls, T_world_cam, cam)
         if xy is not None:
             out.append(Detection(cls, box, xy))
     return out

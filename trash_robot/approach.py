@@ -2,6 +2,8 @@
 
     python3 -m trash_robot.approach                 # MuJoCo viewer + detection window
     MUJOCO_GL=osmesa python3 -m trash_robot.approach --headless
+    python3 -m trash_robot.approach --real          # on the Stretch itself
+    python3 -m trash_robot.approach --real --look-only   # just scan and print what it sees
 """
 import argparse
 import os
@@ -11,12 +13,11 @@ import numpy as np
 
 from trash_robot import vision
 from trash_robot.config import HEAD_PANS, REFINE_AT, STANDOFF
-from trash_robot.robot import Robot
 
 
 def look(robot, show):
     img, T_cam = robot.snapshot()
-    dets = vision.detect(img, T_cam)
+    dets = vision.detect(img, T_cam, robot.camera)
     if show:
         cv2.imshow("detections", vision.draw(img, dets))
         cv2.waitKey(1)
@@ -33,12 +34,18 @@ def point_before(robot, xy, dist):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--headless", action="store_true")
+    ap.add_argument("--real", action="store_true", help="drive the real Stretch instead of the sim")
+    ap.add_argument("--look-only", action="store_true", help="scan and print detections, don't drive")
     args = ap.parse_args()
-    show = bool(os.environ.get("DISPLAY"))
+    show = bool(os.environ.get("DISPLAY")) and not args.headless
 
+    if args.real:
+        from trash_robot.real_robot import RealRobot as Robot
+    else:
+        from trash_robot.robot import Robot
     robot = Robot(headless=args.headless)
-    robot.start()
     try:
+        robot.start()
         # 1. Look right, centre, left (the body doesn't turn).
         dets = []
         for pan in HEAD_PANS:
@@ -56,6 +63,8 @@ def main():
         target = min(dets, key=lambda d: np.linalg.norm(d.xy - here))
         cls, xy = target.cls, target.xy
         print(f"-> {cls} at ({xy[0]:+.2f}, {xy[1]:+.2f})")
+        if args.look_only:
+            return
 
         # 3. Drive to 1 m, look again to refine its position, then drive to 0.5 m.
         if np.linalg.norm(xy - here) > REFINE_AT:
