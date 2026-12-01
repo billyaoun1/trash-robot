@@ -1,7 +1,8 @@
 # Trash-picking Stretch robot
 Stretch (MuJoCo sim) finds a plastic bottle, can, block and orange, picks each up, and throws it in the bin.
 
-Current stage (real robot): **find the pencil case, park with it on the arm side, pick it up.**
+Current stage (real robot): **patrol: find the pencil case, pick it up, drop it in the bin, back
+away, spin and scan for more** (`patrol.py`).
 Detection only looks for `config.TARGETS` (now just `pencil_case`); the sim objects are still in
 `vision.COLOURS` for the sim tests.
 
@@ -16,6 +17,7 @@ Detection only looks for `config.TARGETS` (now just `pencil_case`); the sim obje
     python3 -m trash_robot.approach --real --look-only           # scan and print detections, no driving
     python3 -m trash_robot.approach --real                       # scan, drive, park with it on the arm side
     python3 -m trash_robot.approach --real --grasp               # ... then pick it up
+    python3 -m trash_robot.patrol                                # full loop until Ctrl-C (--cycles N to stop)
 
 Needs `stretch_body` and `pyrealsense2` (both preinstalled on the robot), not `stretch_mujoco`.
 Don't run it while the ROS driver or a RealSense ROS node is up. Positions are in the wheel-odometry
@@ -37,7 +39,9 @@ The scene is symlinked into the installed `stretch_mujoco` package's `models/` d
 - `grasp.py`: head camera hands over to the gripper camera. Hover the gripper (pointing down) over
   the head camera's estimate, then use the D405's colour + depth to correct the arm/base by the
   remaining error, roll the wrist across the object's short side, lower, close, lift.
-  Saves what the gripper camera saw to `captures/`.
+  Saves what the gripper camera saw to `captures/`. `drop()` lifts above the bin, reaches over, lets go.
+- `patrol.py`: spin in place looking far/near with the head; find trash (floor) and the bin (rod
+  colour + head depth); go for the trash farthest from the bin; grasp; deliver; back away; repeat.
 - `config.py`: distances and head angles.
 
 ## Tests

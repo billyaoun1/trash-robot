@@ -38,23 +38,31 @@ def refine(robot, show, cls, xy):
     return min(again, key=lambda d: np.linalg.norm(d.xy - xy)).xy if again else xy
 
 
-def park_beside(robot, show, cls, xy):
-    """Stop SIDE_DIST from the object, then turn so it's on the right: the side the arm extends to.
+def park_beside(robot, show, cls, xy, side_dist=SIDE_DIST, relook=None):
+    """Stop side_dist from the object, then turn so it's on the right: the side the arm extends to.
 
-    Stretch drives like a wheelchair (no sideways motion), so: face it, back/forward to SIDE_DIST,
+    Stretch drives like a wheelchair (no sideways motion), so: face it, back/forward to side_dist,
     turn 90 deg left, then creep forward/back so the object lies on the arm's line (base x = ARM_X).
+    relook(xy) -> better xy; defaults to a head-camera floor detection of cls.
     """
+    relook = relook or (lambda p: refine(robot, show, cls, p))
     robot.face(xy)
-    xy = refine(robot, show, cls, xy)
-    robot.drive_straight(float(np.linalg.norm(xy - robot.pose()[:2]) - SIDE_DIST))
+    xy = relook(xy)
+    robot.drive_straight(float(np.linalg.norm(xy - robot.pose()[:2]) - side_dist))
     robot.face(xy)
-    xy = refine(robot, show, cls, xy)          # last head-camera fix, from close up and straight on
+    xy = relook(xy)                            # last head-camera fix, from close up and straight on
     robot.turn_by(np.pi / 2)                    # object now on the right (-y), where the arm reaches
     bx, by = robot.to_base(xy)
     robot.drive_straight(float(bx - ARM_X))
     bx, by = robot.to_base(xy)
     print(f"Parked: {cls} at {-by:.2f} m to the right, {bx - ARM_X:+.3f} m off the arm line.")
     return xy
+
+
+def go_to(robot, xy):
+    """Drive to REFINE_AT short of xy if it's farther than that (park_beside does the rest)."""
+    if np.linalg.norm(xy - robot.pose()[:2]) > REFINE_AT:
+        robot.drive_to(point_before(robot, xy, REFINE_AT))
 
 
 def main():
@@ -96,8 +104,7 @@ def main():
             return
 
         # 3. Drive to 1 m and look again to refine its position, then park with it on the arm side.
-        if np.linalg.norm(xy - here) > REFINE_AT:
-            robot.drive_to(point_before(robot, xy, REFINE_AT))
+        go_to(robot, xy)
         xy = park_beside(robot, show, cls, xy)
 
         # 4. Pick it up (switches to the gripper camera for the final alignment).

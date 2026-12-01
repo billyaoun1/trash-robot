@@ -143,8 +143,9 @@ class RealSenseCamera:
 
 
 def HeadCamera():
-    """Head D435i colour at the sim's resolution, so blob size thresholds still fit."""
-    return RealSenseCamera("D435", vision.RAW_W, vision.RAW_H, upright=True)
+    """Head D435i colour (+ aligned depth, for the bin) at the sim's resolution, so blob size
+    thresholds still fit."""
+    return RealSenseCamera("D435", vision.RAW_W, vision.RAW_H, depth=True, upright=True)
 
 
 def GripperCamera():
@@ -249,6 +250,13 @@ class RealRobot(Driver):
         time.sleep(0.2)              # let the head/base settle
         img = self.cam.read()
         return img, self._world(self.T_base(HEAD_CAMERA_LINK))
+
+    def snapshot_rgbd(self):
+        """(raw head BGR, depth m, 4x4 head camera pose in the odometry frame). Raw = sideways, the
+        pixels self.camera describes; cv2.rotate(raw, cv2.ROTATE_90_CLOCKWISE) gives snapshot()'s image."""
+        time.sleep(0.2)
+        img, depth = self.cam.read_rgbd()
+        return img, depth, self._world(self.T_base(HEAD_CAMERA_LINK))
 
     def gripper_snapshot(self):
         """(BGR, depth m, 4x4 gripper camera pose in the base frame). Starts the D405 on first use."""

@@ -38,6 +38,10 @@ COLOURS = {
     # Real pencil case: H=178 S=192 V=240 (head camera), H=5 S=157 V=243 in the middle (gripper
     # camera). Red wraps around 179 -> 0, so two ranges.
     "pencil_case": [((168, 100, 100), (179, 255, 255)), ((0, 100, 100), (10, 255, 255))],
+    # Bin: the light-brown rod across the middle of the grey fabric bucket. Measured H=25 S=10 V=255
+    # on the head camera: nearly white, so this also matches warm-white walls/lights. Check with
+    # `python3 -m trash_robot.capture` that only the rod gets the blue outline.
+    "bin": [((15, 0, 200), (35, 60, 255))],
 }
 RADIUS = {"bottle": 0.033, "can": 0.033, "orange": 0.038, "block": 0.03,          # m: floor contact
           "pencil_case": 0.04}                                                     # -> centre
@@ -53,13 +57,14 @@ class Detection:
 _KERNEL = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
 
 
-def colour_mask(bgr: np.ndarray, cls: str) -> np.ndarray:
-    """0/255 mask of pixels in the colour range of `cls`, speckle removed."""
+def colour_mask(bgr: np.ndarray, cls: str, despeckle=True) -> np.ndarray:
+    """0/255 mask of pixels in the colour range of `cls`, speckle removed (unless despeckle=False,
+    for thin things like the bin's rod, which a 3x3 opening would erase at a distance)."""
     hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
     mask = np.zeros(hsv.shape[:2], np.uint8)
     for lo, hi in COLOURS[cls]:
         mask |= cv2.inRange(hsv, np.array(lo, np.uint8), np.array(hi, np.uint8))
-    return cv2.morphologyEx(mask, cv2.MORPH_OPEN, _KERNEL)
+    return cv2.morphologyEx(mask, cv2.MORPH_OPEN, _KERNEL) if despeckle else mask
 
 
 def find_blobs(bgr: np.ndarray, classes=None) -> list[tuple[str, tuple]]:
@@ -96,14 +101,14 @@ def merge_boxes(boxes, gap=6):
     return [tuple(b) for b in boxes]
 
 
-def object_mask(bgr: np.ndarray, cls: str, min_area=200) -> np.ndarray | None:
-    """Close-up camera (gripper): one filled mask of the biggest `cls` object, or None.
+def object_mask(bgr: np.ndarray, cls: str, min_area=200, despeckle=True) -> np.ndarray | None:
+    """One filled mask of the biggest `cls` object, or None (gripper camera; head camera for the bin).
 
     Patches of one object (glare, seams, shadows split the colour mask) are joined by a closing
     sized to the image, and holes inside the outline are filled, so the centre and long axis come
     from the whole object, not its biggest fragment.
     """
-    mask = colour_mask(bgr, cls)
+    mask = colour_mask(bgr, cls, despeckle)
     k = max(5, int(0.03 * max(bgr.shape[:2])) | 1)                      # ~19 px at 640x480
     mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
@@ -115,6 +120,20 @@ def object_mask(bgr: np.ndarray, cls: str, min_area=200) -> np.ndarray | None:
     out = np.zeros_like(mask)
     cv2.drawContours(out, [biggest], -1, 255, thickness=cv2.FILLED)    # filled: no holes
     return out
+
+
+def mask_points(mask: np.ndarray, depth: np.ndarray, cam: Intrinsics, T: np.ndarray,
+                near=0.07, far=4.0) -> np.ndarray:
+    """Nx3 points (in T's frame) of the mask's pixels that have depth in [near, far].
+
+    mask/depth are in the camera's own (unrotated) pixels, matching `cam`; T is the optical frame's pose.
+    """
+    vs, us = np.nonzero(mask)
+    z = depth[vs, us]
+    ok = (z > near) & (z < far)
+    us, vs, z = us[ok], vs[ok], z[ok]
+    pts = np.stack([(us - cam.cx) / cam.fx * z, (vs - cam.cy) / cam.fy * z, z, np.ones_like(z)])
+    return (T @ pts)[:3].T
 
 
 def floor_position(box: tuple, cls: str, T_world_cam: np.ndarray,

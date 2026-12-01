@@ -5,6 +5,7 @@ SCENE_FILE = Path(__file__).resolve().parent.parent / "scenes" / "trash_scene.xm
 
 TRASH = ["bottle", "can", "orange", "block"]   # objects in the sim scene
 TARGETS = ["pencil_case"]                       # what detection looks for right now
+BIN = "bin"                                     # found by colour (vision.COLOURS["bin"]) + head depth
 
 HEAD_TILT = -0.8                 # rad; camera sees the floor from ~0.25 m to ~6 m
 HEAD_PANS = (0.6, 0.0, -0.6)     # look right/centre/left: covers ~+-55 deg in front
@@ -19,3 +20,13 @@ GRIPPER_CLOSE = -100             # current-limited, so it stops on the object
 HELD_ABOVE = -60                 # gripper position after closing: above this = something in hand (tune)
 GRASP_BELOW_TOP = 0.02           # m: grasp centre this far below the object's top surface
 GRASP_MIN_Z = 0.015              # m: never put the grasp centre lower than this
+MAX_LIFT = 1.05                  # m: lift's top, with a little margin
+
+# Bin + patrol (real robot).
+BIN_SIDE_DIST = 0.50             # m: park with the bin this far to the right (room for its rim)
+DROP_CLEARANCE = 0.15            # m: grasp centre this far above the bin's top (rod) when letting go
+BIN_EXCLUDE = 0.45               # m: ignore trash this close to the bin (it's what we just dropped)
+BACKOFF = 0.7                    # m: back away from the bin this far before scanning
+SCAN_STEP_DEG = 40               # spin this much between looks (head camera sees ~42 deg across)
+SCAN_TILTS = (-0.5, -1.0)        # rad: look far, then near, at every heading
+MAX_RANGE = 4.0                  # m: ignore detections farther than this (too unreliable)

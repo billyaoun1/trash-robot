@@ -26,8 +26,8 @@ import cv2
 import numpy as np
 
 from trash_robot import vision
-from trash_robot.config import (GRASP_BELOW_TOP, GRASP_MIN_Z, GRIPPER_CLOSE, GRIPPER_OPEN, HELD_ABOVE,
-                                PREGRASP_LIFT)
+from trash_robot.config import (DROP_CLEARANCE, GRASP_BELOW_TOP, GRASP_MIN_Z, GRIPPER_CLOSE, GRIPPER_OPEN,
+                                HELD_ABOVE, MAX_LIFT, PREGRASP_LIFT)
 
 GRASP_CENTER = "link_grasp_center"
 FINGERS = ("link_gripper_fingertip_left", "link_gripper_fingertip_right")
@@ -58,15 +58,9 @@ def locate(robot, cls, save_debug=True) -> Seen | None:
             cv2.imwrite(str(DEBUG_DIR / f"gripper_{stamp}_object.png"), obj)
     if obj is None:
         return None
-    vs, us = np.nonzero(obj)
-    z = depth[vs, us]
-    ok = (z > 0.07) & (z < 1.0)                               # D405 range; 0 = no depth
-    if ok.sum() < 50:
+    P = vision.mask_points(obj, depth, robot.gcam.intrinsics, T, near=0.07, far=1.0)  # D405 range, base frame
+    if len(P) < 50:
         return None
-    us, vs, z = us[ok], vs[ok], z[ok]
-    K = robot.gcam.intrinsics
-    pts = np.stack([(us - K.cx) / K.fx * z, (vs - K.cy) / K.fy * z, z, np.ones_like(z)])
-    P = (T @ pts)[:3].T                                       # base frame
     top_z = float(np.percentile(P[:, 2], 90))
     top = P[P[:, 2] > top_z - 0.015]                          # top surface only: clean outline
     centre = np.median(top[:, :2], axis=0)
@@ -110,11 +104,16 @@ def best_roll(robot, axis):
     return float(best)
 
 
-def pregrasp(robot, xy_base):
+def ready_pose(robot):
+    """Arm in, lift up, gripper pointing down: safe for driving, and where every grasp starts."""
     robot.lift_to(PREGRASP_LIFT)               # up first, so the wrist can unfold without hitting anything
     robot.arm_to(0.0)
     robot.wrist(wrist_yaw=0.0)
     robot.wrist(wrist_pitch=PITCH_DOWN, wrist_roll=0.0)
+
+
+def pregrasp(robot, xy_base):
+    ready_pose(robot)
     robot.gripper(GRIPPER_OPEN)
     reach_over(robot, xy_base)
 
@@ -166,4 +165,21 @@ def grasp(robot, cls, xy_world):
     held = robot.gripper_pos() > HELD_ABOVE
     print(f"  gripper closed at {pos:.0f} (empty closes to about {GRIPPER_CLOSE}): "
           f"{'holding it' if held else 'missed'}")
+    retreat(robot)                             # arm back in before anything drives
     return held
+
+
+def drop(robot, xy_base, top_z):
+    """Hold the gripper DROP_CLEARANCE above a bin whose top is at top_z (base-frame xy), let go."""
+    z_goal = top_z + DROP_CLEARANCE
+    gc_z = robot.T_base(GRASP_CENTER)[2, 3]
+    lift = robot.r.lift.status["pos"] + (z_goal - gc_z)
+    if lift > MAX_LIFT:
+        print(f"  bin too tall for the lift (needs {lift:.2f} m); dropping from {MAX_LIFT} m")
+    robot.lift_to(min(lift, MAX_LIFT))         # up before reaching out, so the arm clears the rim/rod
+    reach_over(robot, xy_base)
+    print(f"  dropping from {robot.T_base(GRASP_CENTER)[2, 3]:.2f} m (bin top {top_z:.2f} m)")
+    robot.gripper(GRIPPER_OPEN)
+    time.sleep(1.0)
+    robot.arm_to(0.0)
+    robot.lift_to(PREGRASP_LIFT)
