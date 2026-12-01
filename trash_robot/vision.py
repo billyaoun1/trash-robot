@@ -39,8 +39,8 @@ COLOURS = {
     # camera). Red wraps around 179 -> 0, so two ranges.
     "pencil_case": [((168, 100, 100), (179, 255, 255)), ((0, 100, 100), (10, 255, 255))],
     # Bin: the light-brown rod across the middle of the grey fabric bucket. Measured H=25 S=10 V=255
-    # on the head camera: nearly white. Warm-white walls/lights can match too; patrol.find_bin keeps
-    # only a match shaped like the rod (config.ROD_*), using head depth. Pure white/grey (H=0) doesn't match.
+    # on the head camera: nearly white. find_rods keeps only long thin rectangles of this colour.
+    # Pure white/grey (H=0) doesn't match.
     "bin": [((18, 0, 225), (32, 35, 255))],
 }
 RADIUS = {"bottle": 0.033, "can": 0.033, "orange": 0.038, "block": 0.03,          # m: floor contact
@@ -120,6 +120,38 @@ def object_mask(bgr: np.ndarray, cls: str, min_area=200, despeckle=True) -> np.n
     out = np.zeros_like(mask)
     cv2.drawContours(out, [biggest], -1, 255, thickness=cv2.FILLED)    # filled: no holes
     return out
+
+
+ROD_MIN_ASPECT = 4.0     # long side / short side of the rod's rectangle (1.5 ft x 1 in is 18)
+ROD_MIN_LENGTH = 20      # px: long side
+ROD_MIN_FILL = 0.4       # patch area / rectangle area: a rod fills its box, a scattered patch doesn't
+
+
+def find_rods(bgr: np.ndarray) -> list[tuple]:
+    """Long thin rectangles of the bin rod's colour, longest first, as OpenCV rotated rects
+    ((cx, cy), (w, h), angle). Patches touching the image edge are skipped (can't tell their shape)."""
+    mask = colour_mask(bgr, "bin", despeckle=False)                      # thin rod: don't erase it
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)))
+    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    H, W = mask.shape
+    rods = []
+    for c in contours:
+        x, y, w, h = cv2.boundingRect(c)
+        if x <= 1 or y <= 1 or x + w >= W - 1 or y + h >= H - 1:
+            continue
+        rect = cv2.minAreaRect(c)
+        long_, short = max(rect[1]), max(min(rect[1]), 1.0)
+        if (long_ >= ROD_MIN_LENGTH and long_ / short >= ROD_MIN_ASPECT
+                and cv2.contourArea(c) >= ROD_MIN_FILL * long_ * short):
+            rods.append(rect)
+    return sorted(rods, key=lambda r: -max(r[1]))
+
+
+def rect_mask(shape, rect) -> np.ndarray:
+    """0/255 mask of a rotated rect."""
+    m = np.zeros(shape[:2], np.uint8)
+    cv2.fillPoly(m, [np.int32(cv2.boxPoints(rect))], 255)
+    return m
 
 
 def mask_points(mask: np.ndarray, depth: np.ndarray, cam: Intrinsics, T: np.ndarray,

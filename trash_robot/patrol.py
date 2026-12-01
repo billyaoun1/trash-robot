@@ -3,12 +3,12 @@
     python3 -m trash_robot.patrol                 # until Ctrl-C
     python3 -m trash_robot.patrol --cycles 1      # stop after one object is in the bin
     python3 -m trash_robot.patrol --headless      # no detection window
-    python3 -m trash_robot.patrol --scan-only     # one spin; print every pale patch and why it is/isn't the rod
+    python3 -m trash_robot.patrol --scan-only     # one spin; print the rods and trash it sees
 
 One cycle:
   1. Scan: spin on the spot in SCAN_STEP_DEG steps; at each heading tilt the head far then near and
-     look. Collects trash (config.TARGETS, placed on the floor as before) and the bin (the rod's
-     colour + head depth, which gives its position and height; the rod is centred on the bucket).
+     look. Collects trash (config.TARGETS, placed on the floor as before) and the bin (a long thin
+     rectangle of the rod's colour; head depth gives its position and height).
   2. Pick the trash farthest from the bin (closest to the robot if the bin isn't known yet).
      Trash within BIN_EXCLUDE of the bin is ignored: that's what was just dropped.
   3. Drive over, park with it on the arm side, grasp (approach.py / grasp.py, unchanged).
@@ -26,8 +26,7 @@ import numpy as np
 
 from trash_robot import vision
 from trash_robot.approach import go_to, park_beside
-from trash_robot.config import (BACKOFF, BIN, BIN_EXCLUDE, BIN_SIDE_DIST, HEAD_TILT, MAX_RANGE, ROD_HEIGHT,
-                                ROD_LENGTH, ROD_WIDTH, SCAN_STEP_DEG,
+from trash_robot.config import (BACKOFF, BIN, BIN_EXCLUDE, BIN_SIDE_DIST, HEAD_TILT, MAX_RANGE, SCAN_STEP_DEG,
                                 SCAN_TILTS)
 from trash_robot.grasp import drop, grasp, ready_pose
 
@@ -48,66 +47,19 @@ class Trash:
 
 # --- seeing ----------------------------------------------------------------------------------------
 
-@dataclass
-class RodCandidate:
-    xy: np.ndarray
-    top_z: float
-    n: int
-    height: float       # median height above the floor (m)
-    length: float       # extent along its long side, horizontally (m)
-    width: float        # extent across, horizontally (m); depth noise makes this > the real 2.5 cm
-    rise: float         # vertical extent (m): small for a horizontal rod
-    ok: bool
-    why: str
-
-
-def rod_candidates(raw, depth, cam, T_world_cam):
-    """Every pale patch in one head frame, measured in 3D with depth and checked against the rod's
-    shape: horizontal, ~ROD_LENGTH long, thin, ROD_HEIGHT off the floor. Walls, lights, glare on
-    the floor and white paper fail one of those. A patch cut off by the image edge is rejected too:
-    its shape can't be judged (a strip of wall at the bottom of the view looks like a bar)."""
-    mask = vision.colour_mask(raw, BIN, despeckle=False)              # thin rod: don't erase it
-    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)))
-    n, labels, stats, _ = cv2.connectedComponentsWithStats(mask)
-    out = []
-    for k in range(1, n):
-        x, y, w, h, area = stats[k]
-        if area < 15:
-            continue
-        cut = x <= 1 or y <= 1 or x + w >= mask.shape[1] - 1 or y + h >= mask.shape[0] - 1
-        P = vision.mask_points((labels == k).astype(np.uint8), depth, cam, T_world_cam, near=0.3, far=MAX_RANGE)
-        if len(P) < 10:
-            continue
-        xy = P[:, :2]
-        c = np.median(xy, axis=0)
-        _, V = np.linalg.eigh(np.cov((xy - c).T))
-        along, across = (xy - c) @ V[:, 1], (xy - c) @ V[:, 0]
-        span = lambda v: float(np.percentile(v, 95) - np.percentile(v, 5))
-        length, width, rise = span(along), span(across), span(P[:, 2])
-        height = float(np.median(P[:, 2]))
-        checks = [(ROD_HEIGHT[0] < height < ROD_HEIGHT[1], f"height {height:.2f} m"),
-                  (0.4 * ROD_LENGTH < length < 1.5 * ROD_LENGTH, f"length {length:.2f} m"),
-                  (width < max(0.15, 4 * ROD_WIDTH) and length > 2.5 * width, f"width {width:.2f} m"),
-                  (rise < 0.15, f"vertical extent {rise:.2f} m"),
-                  (not cut, "cut off by the image edge")]
-        bad = [why for good, why in checks if not good]
-        out.append(RodCandidate(c, float(np.percentile(P[:, 2], 95)), len(P), height, length, width, rise,
-                                not bad, ", ".join(bad) or "rod-shaped"))
-    return out
-
-
 def find_bin(raw, depth, cam, T_world_cam, verbose=False):
-    """The bin (its rod) in one head frame, or None: the biggest pale patch shaped like the rod."""
-    cands = rod_candidates(raw, depth, cam, T_world_cam)
-    if verbose:
-        for r in cands:
-            print(f"    pale patch at ({r.xy[0]:+.2f}, {r.xy[1]:+.2f}): {'ROD' if r.ok else 'rejected'} "
-                  f"(h {r.height:.2f}, len {r.length:.2f}, wid {r.width:.2f}, rise {r.rise:.2f}; {r.why})")
-    rods = [r for r in cands if r.ok]
-    if not rods:
-        return None
-    r = max(rods, key=lambda r: r.n)
-    return Bin(r.xy, r.top_z, r.n)
+    """The bin in one head frame, or None: the longest rod rectangle (vision.find_rods), placed in
+    3D from the head depth of its pixels. The rod is centred on the bucket, so that's where to drop."""
+    for rect in vision.find_rods(raw):
+        pix = vision.rect_mask(raw.shape, rect) & vision.colour_mask(raw, BIN, despeckle=False)
+        P = vision.mask_points(pix, depth, cam, T_world_cam, near=0.3, far=MAX_RANGE)
+        if verbose:
+            print(f"    rod {max(rect[1]):.0f}x{min(rect[1]):.0f} px, {len(P)} depth points"
+                  + (f", at ({np.median(P[:, 0]):+.2f}, {np.median(P[:, 1]):+.2f}) top {np.percentile(P[:, 2], 95):.2f} m"
+                     if len(P) else ""))
+        if len(P) >= 10:
+            return Bin(np.median(P[:, :2], axis=0), float(np.percentile(P[:, 2], 95)), len(P))
+    return None
 
 
 def look_all(robot, show, verbose=False):
