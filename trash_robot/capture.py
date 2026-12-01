@@ -1,10 +1,11 @@
-"""Live view of a real camera (head or gripper), for retuning the HSV ranges in vision.py.
+"""Live view of a real camera (head or gripper) with the YOLO trash detections boxed.
 
     python3 -m trash_robot.capture             # head D435i
     python3 -m trash_robot.capture --gripper   # gripper D405 (also prints depth on click)
 
-Shows the image with blobs of config.TARGETS boxed. Click a pixel to print its HSV
-(hue 0-179, as in vision.COLOURS). Press s to save a frame to captures/, q to quit.
+Shows the image with detections of config.TARGETS boxed (class + confidence); in gripper mode
+also the box grasp.locate would use. Click a pixel to print it (and its depth on the gripper camera).
+Press s to save a frame to captures/, q to quit.
 Only needs the camera (not stretch_body), so it can run alongside anything that isn't using the D435i.
 Point the head down first if needed, e.g. with stretch_robot_keyboard_teleop.py.
 """
@@ -15,7 +16,6 @@ from pathlib import Path
 import cv2
 
 from trash_robot import vision
-from trash_robot.config import TARGETS
 from trash_robot.real_robot import GripperCamera, HeadCamera
 
 OUT = Path(__file__).resolve().parent.parent / "captures"
@@ -31,9 +31,9 @@ def main():
 
     def on_click(event, x, y, *_):
         if event == cv2.EVENT_LBUTTONDOWN and frame["img"] is not None:
-            h, s, v = cv2.cvtColor(frame["img"], cv2.COLOR_BGR2HSV)[y, x]
+            b, g, r = frame["img"][y, x]
             extra = f"  depth={frame['depth'][y, x]:.3f} m" if frame["depth"] is not None else ""
-            print(f"pixel ({x}, {y}): H={h} S={s} V={v}{extra}")
+            print(f"pixel ({x}, {y}): R={r} G={g} B={b}{extra}")
 
     cv2.namedWindow(name, cv2.WINDOW_NORMAL)
     cv2.setMouseCallback(name, on_click)
@@ -45,20 +45,13 @@ def main():
                 img = cam.read()
             frame["img"] = img
             shown = img.copy()
-            if args.gripper:   # what grasp.locate uses: one merged, filled outline per target
-                for cls in TARGETS:
-                    obj = vision.object_mask(img, cls)
-                    if obj is None:
-                        continue
-                    contours, _ = cv2.findContours(obj, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-                    cv2.drawContours(shown, contours, -1, (0, 255, 0), 2)
-                    vs, us = obj.nonzero()
-                    cv2.drawMarker(shown, (int(us.mean()), int(vs.mean())), (0, 255, 0), cv2.MARKER_CROSS, 20, 2)
-                    cv2.putText(shown, cls, (int(us.min()), max(int(vs.min()) - 5, 12)),
-                                cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 0), 1)
-            for cls, (x0, y0, x1, y1) in ([] if args.gripper else vision.find_blobs(img)):
-                cv2.rectangle(shown, (int(x0), int(y0)), (int(x1), int(y1)), (0, 255, 0), 1)
-                cv2.putText(shown, cls, (int(x0), max(int(y0) - 3, 10)), cv2.FONT_HERSHEY_SIMPLEX, 0.35, (0, 255, 0), 1)
+            dets = vision.detect_trash(img)
+            for i, d in enumerate(dets):
+                x0, y0, x1, y1 = map(int, d.box)
+                best = args.gripper and i == 0     # what grasp.locate uses: the most confident box
+                cv2.rectangle(shown, (x0, y0), (x1, y1), (0, 0, 255) if best else (0, 255, 0), 2 if best else 1)
+                cv2.putText(shown, f"{d.cls} {d.conf:.2f}", (x0, max(y0 - 3, 10)),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0, 255, 0), 1)
             cv2.imshow(name, shown)
             key = cv2.waitKey(30) & 0xFF
             if key == ord("q"):
