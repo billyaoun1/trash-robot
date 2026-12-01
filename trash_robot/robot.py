@@ -1,6 +1,4 @@
 """Talks to the Stretch MuJoCo sim: head camera snapshots, head moves, base driving."""
-import time
-
 import numpy as np
 
 from stretch_mujoco import utils as sm_utils
@@ -8,17 +6,15 @@ from stretch_mujoco.enums.actuators import Actuators
 from stretch_mujoco.enums.stretch_cameras import StretchCameras
 from stretch_mujoco.stretch_mujoco_simulator import StretchMujocoSimulator
 
+from trash_robot import vision
 from trash_robot.config import HEAD_TILT
+from trash_robot.motion import Driver
 from trash_robot.scene import scene_path
 
-MAX_V, MAX_W = 0.25, 0.8   # m/s, rad/s
 
+class Robot(Driver):
+    camera = vision.SIM_CAMERA
 
-def wrap(a):
-    return (a + np.pi) % (2 * np.pi) - np.pi
-
-
-class Robot:
     def __init__(self, headless=False):
         # Camera images are rendered inside the physics loop, so keep the rate low: with software
         # rendering, 10 Hz slows the sim to ~0.02x realtime. We only look while standing still.
@@ -44,13 +40,11 @@ class Robot:
         """Simulated time: the sim can run slower than realtime, so all waits use this."""
         return self.sim.pull_status().time
 
-    def wait(self, done, timeout):
-        t0 = self.now()
-        while self.sim.is_running() and self.now() - t0 < timeout:
-            if done():
-                return True
-            time.sleep(0.02)
-        return False
+    def is_running(self):
+        return self.sim.is_running()
+
+    def set_base_velocity(self, v, w):
+        self.sim.set_base_velocity(v, w)
 
     def move_head(self, pan, tilt=None):
         self.sim.move_to(Actuators.head_pan, pan)
@@ -75,44 +69,3 @@ class Robot:
 
     def pose(self):
         return np.array(self.sim.get_base_pose())
-
-    def halt(self):
-        self.sim.set_base_velocity(0.0, 0.0)
-        t = self.now() + 0.3
-        self.wait(lambda: self.now() > t, timeout=1)
-
-    def face(self, xy):
-        """Turn on the spot to face a point."""
-        def heading_error():
-            x, y, th = self.pose()
-            return wrap(np.arctan2(xy[1] - y, xy[0] - x) - th)
-
-        def step():
-            e = heading_error()
-            if abs(e) < 0.02:
-                return True
-            w = np.clip(2.0 * e, -MAX_W, MAX_W)
-            self.sim.set_base_velocity(0.0, float(np.sign(w) * max(abs(w), 0.1)))
-            return False
-
-        self.wait(step, timeout=20)
-        self.halt()
-
-    def drive_to(self, xy, tol=0.02):
-        """Face a point, then drive to it, steering as it goes."""
-        xy = np.asarray(xy, float)
-        self.face(xy)
-
-        def step():
-            x, y, th = self.pose()
-            d = xy - (x, y)
-            dist = np.hypot(*d)
-            if dist < tol:
-                return True
-            e = wrap(np.arctan2(d[1], d[0]) - th)
-            v = max(min(MAX_V, 0.8 * dist) * np.cos(e), 0.04)   # slow down near the goal
-            self.sim.set_base_velocity(float(v), float(np.clip(2.5 * e, -MAX_W, MAX_W)))
-            return False
-
-        self.wait(step, timeout=60)
-        self.halt()

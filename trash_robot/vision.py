@@ -10,7 +10,24 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
+from trash_robot.config import TARGETS
+
 RAW_W, RAW_H, FOVY_DEG = 424, 240, 42   # head camera render size / vertical fov in the sim
+
+
+@dataclass(frozen=True)
+class Intrinsics:
+    """Pinhole model of the *raw* (sideways) image."""
+    w: int
+    h: int
+    fx: float
+    fy: float
+    cx: float
+    cy: float
+
+
+_F = 0.5 * RAW_H / math.tan(math.radians(FOVY_DEG) / 2)
+SIM_CAMERA = Intrinsics(RAW_W, RAW_H, _F, _F, RAW_W / 2, RAW_H / 2)
 
 # HSV ranges (OpenCV hue 0-179), measured on renders of the scene. Floor/robot have ~0 saturation.
 COLOURS = {
@@ -18,8 +35,12 @@ COLOURS = {
     "orange": [((10, 150, 60), (30, 255, 255))],
     "block":  [((108, 120, 60), (126, 255, 255))],                                 # saturated blue
     "bottle": [((84, 35, 65), (106, 150, 255))],                                   # pale translucent blue
+    # Real pencil case: H=178 S=192 V=240 (head camera), H=5 S=157 V=243 in the middle (gripper
+    # camera). Red wraps around 179 -> 0, so two ranges.
+    "pencil_case": [((168, 100, 100), (179, 255, 255)), ((0, 100, 100), (10, 255, 255))],
 }
-RADIUS = {"bottle": 0.033, "can": 0.033, "orange": 0.038, "block": 0.03}           # m
+RADIUS = {"bottle": 0.033, "can": 0.033, "orange": 0.038, "block": 0.03,          # m: floor contact
+          "pencil_case": 0.04}                                                     # -> centre
 
 
 @dataclass
@@ -29,44 +50,95 @@ class Detection:
     xy: np.ndarray      # position on the floor, world frame (m)
 
 
-def find_blobs(bgr: np.ndarray) -> list[tuple[str, tuple]]:
-    """(class, box) for each coloured blob in an upright BGR image."""
+_KERNEL = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
+
+
+def colour_mask(bgr: np.ndarray, cls: str) -> np.ndarray:
+    """0/255 mask of pixels in the colour range of `cls`, speckle removed."""
     hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
-    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3))
+    mask = np.zeros(hsv.shape[:2], np.uint8)
+    for lo, hi in COLOURS[cls]:
+        mask |= cv2.inRange(hsv, np.array(lo, np.uint8), np.array(hi, np.uint8))
+    return cv2.morphologyEx(mask, cv2.MORPH_OPEN, _KERNEL)
+
+
+def find_blobs(bgr: np.ndarray, classes=None) -> list[tuple[str, tuple]]:
+    """(class, box) for each coloured blob in an upright BGR image. classes defaults to config.TARGETS."""
+    kernel = _KERNEL
     found = []
-    for cls, ranges in COLOURS.items():
-        mask = sum(cv2.inRange(hsv, np.array(lo, np.uint8), np.array(hi, np.uint8)) for lo, hi in ranges)
-        mask = cv2.morphologyEx(mask.astype(np.uint8), cv2.MORPH_OPEN, kernel)  # remove speckle
+    for cls in (TARGETS if classes is None else classes):
+        mask = colour_mask(bgr, cls)
         # Generous dilation joins pieces of one object (the bottle's near-white cap splits it in two).
         mask = cv2.dilate(mask, kernel, iterations=4)
         n, _, stats, _ = cv2.connectedComponentsWithStats(mask)
-        for x, y, w, h, area in stats[1:]:
-            if area >= 20 and w < bgr.shape[1] / 2:            # tiny = noise, very wide = sky
-                found.append((cls, (x + 4, y + 4, x + w - 4, y + h - 4)))  # undo dilation
+        boxes = [(x + 4, y + 4, x + w - 4, y + h - 4)                   # undo dilation
+                 for x, y, w, h, area in stats[1:] if area >= 20 and w < bgr.shape[1] / 2]  # noise / sky
+        found += [(cls, b) for b in merge_boxes(boxes)]
     return found
 
 
-def floor_position(box: tuple, cls: str, T_world_cam: np.ndarray) -> np.ndarray | None:
+def merge_boxes(boxes, gap=6):
+    """Merge boxes that overlap or are within `gap` px: patches of one object become one box."""
+    boxes = [list(b) for b in boxes]
+    merged = True
+    while merged:
+        merged = False
+        for i in range(len(boxes)):
+            for j in range(i + 1, len(boxes)):
+                a, b = boxes[i], boxes[j]
+                if a[0] - gap <= b[2] and b[0] - gap <= a[2] and a[1] - gap <= b[3] and b[1] - gap <= a[3]:
+                    boxes[i] = [min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3])]
+                    del boxes[j]
+                    merged = True
+                    break
+            if merged:
+                break
+    return [tuple(b) for b in boxes]
+
+
+def object_mask(bgr: np.ndarray, cls: str, min_area=200) -> np.ndarray | None:
+    """Close-up camera (gripper): one filled mask of the biggest `cls` object, or None.
+
+    Patches of one object (glare, seams, shadows split the colour mask) are joined by a closing
+    sized to the image, and holes inside the outline are filled, so the centre and long axis come
+    from the whole object, not its biggest fragment.
+    """
+    mask = colour_mask(bgr, cls)
+    k = max(5, int(0.03 * max(bgr.shape[:2])) | 1)                      # ~19 px at 640x480
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
+    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    if not contours:
+        return None
+    biggest = max(contours, key=cv2.contourArea)
+    if cv2.contourArea(biggest) < min_area:
+        return None
+    out = np.zeros_like(mask)
+    cv2.drawContours(out, [biggest], -1, 255, thickness=cv2.FILLED)    # filled: no holes
+    return out
+
+
+def floor_position(box: tuple, cls: str, T_world_cam: np.ndarray,
+                   cam: Intrinsics = SIM_CAMERA) -> np.ndarray | None:
     """Where an object on the floor is, from where its box sits in the image.
 
     The bottom of the box is where the object touches the floor. Cast the camera ray through that
     pixel down to the floor (z = 0), then step on by the object's radius to reach its centre.
     """
     x0, y0, x1, y1 = box
-    u, v = y1, RAW_H - (x0 + x1) / 2          # upright bottom-centre -> raw pixel
-    f = 0.5 * RAW_H / math.tan(math.radians(FOVY_DEG) / 2)
-    ray = T_world_cam[:3, :3] @ np.array([(u - RAW_W / 2) / f, (v - RAW_H / 2) / f, 1.0])
-    cam = T_world_cam[:3, 3]
+    u, v = y1, cam.h - (x0 + x1) / 2          # upright bottom-centre -> raw pixel
+    ray = T_world_cam[:3, :3] @ np.array([(u - cam.cx) / cam.fx, (v - cam.cy) / cam.fy, 1.0])
+    origin = T_world_cam[:3, 3]
     if ray[2] >= 0:                           # pointing at or above the horizon
         return None
-    hit = cam[:2] + ray[:2] * (-cam[2] / ray[2])
+    hit = origin[:2] + ray[:2] * (-origin[2] / ray[2])
     return hit + ray[:2] / np.linalg.norm(ray[:2]) * RADIUS[cls]
 
 
-def detect(bgr: np.ndarray, T_world_cam: np.ndarray) -> list[Detection]:
+def detect(bgr: np.ndarray, T_world_cam: np.ndarray, cam: Intrinsics = SIM_CAMERA,
+           classes=None) -> list[Detection]:
     out = []
-    for cls, box in find_blobs(bgr):
-        xy = floor_position(box, cls, T_world_cam)
+    for cls, box in find_blobs(bgr, classes):
+        xy = floor_position(box, cls, T_world_cam, cam)
         if xy is not None:
             out.append(Detection(cls, box, xy))
     return out

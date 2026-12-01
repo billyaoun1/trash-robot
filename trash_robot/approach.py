@@ -1,7 +1,10 @@
-"""Walk up to the closest piece of trash in front of the robot and stop.
+"""Find the closest target (config.TARGETS), park with it on the arm side, optionally pick it up.
 
     python3 -m trash_robot.approach                 # MuJoCo viewer + detection window
     MUJOCO_GL=osmesa python3 -m trash_robot.approach --headless
+    python3 -m trash_robot.approach --real          # on the Stretch itself
+    python3 -m trash_robot.approach --real --look-only   # just scan and print what it sees
+    python3 -m trash_robot.approach --real --grasp       # park, then pick it up
 """
 import argparse
 import os
@@ -10,13 +13,12 @@ import cv2
 import numpy as np
 
 from trash_robot import vision
-from trash_robot.config import HEAD_PANS, REFINE_AT, STANDOFF
-from trash_robot.robot import Robot
+from trash_robot.config import ARM_X, HEAD_PANS, REFINE_AT, SIDE_DIST
 
 
 def look(robot, show):
     img, T_cam = robot.snapshot()
-    dets = vision.detect(img, T_cam)
+    dets = vision.detect(img, T_cam, robot.camera)
     if show:
         cv2.imshow("detections", vision.draw(img, dets))
         cv2.waitKey(1)
@@ -30,15 +32,49 @@ def point_before(robot, xy, dist):
     return xy - d / np.linalg.norm(d) * dist
 
 
+def refine(robot, show, cls, xy):
+    """Look again; keep the nearby detection of the same object if there is one."""
+    again = [d for d in look(robot, show) if d.cls == cls and np.linalg.norm(d.xy - xy) < 0.3]
+    return min(again, key=lambda d: np.linalg.norm(d.xy - xy)).xy if again else xy
+
+
+def park_beside(robot, show, cls, xy):
+    """Stop SIDE_DIST from the object, then turn so it's on the right: the side the arm extends to.
+
+    Stretch drives like a wheelchair (no sideways motion), so: face it, back/forward to SIDE_DIST,
+    turn 90 deg left, then creep forward/back so the object lies on the arm's line (base x = ARM_X).
+    """
+    robot.face(xy)
+    xy = refine(robot, show, cls, xy)
+    robot.drive_straight(float(np.linalg.norm(xy - robot.pose()[:2]) - SIDE_DIST))
+    robot.face(xy)
+    xy = refine(robot, show, cls, xy)          # last head-camera fix, from close up and straight on
+    robot.turn_by(np.pi / 2)                    # object now on the right (-y), where the arm reaches
+    bx, by = robot.to_base(xy)
+    robot.drive_straight(float(bx - ARM_X))
+    bx, by = robot.to_base(xy)
+    print(f"Parked: {cls} at {-by:.2f} m to the right, {bx - ARM_X:+.3f} m off the arm line.")
+    return xy
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--headless", action="store_true")
+    ap.add_argument("--real", action="store_true", help="drive the real Stretch instead of the sim")
+    ap.add_argument("--look-only", action="store_true", help="scan and print detections, don't drive")
+    ap.add_argument("--grasp", action="store_true", help="after parking, pick it up (real robot only)")
     args = ap.parse_args()
-    show = bool(os.environ.get("DISPLAY"))
+    if args.grasp and not args.real:
+        ap.error("--grasp needs --real")
+    show = bool(os.environ.get("DISPLAY")) and not args.headless
 
+    if args.real:
+        from trash_robot.real_robot import RealRobot as Robot
+    else:
+        from trash_robot.robot import Robot
     robot = Robot(headless=args.headless)
-    robot.start()
     try:
+        robot.start()
         # 1. Look right, centre, left (the body doesn't turn).
         dets = []
         for pan in HEAD_PANS:
@@ -46,7 +82,7 @@ def main():
             dets += look(robot, show)
         robot.move_head(0.0)
         if not dets:
-            print("No trash in front of the robot.")
+            print("Nothing to pick up in front of the robot.")
             return
         for d in dets:
             print(f"  saw {d.cls:6s} at ({d.xy[0]:+.2f}, {d.xy[1]:+.2f})")
@@ -56,18 +92,18 @@ def main():
         target = min(dets, key=lambda d: np.linalg.norm(d.xy - here))
         cls, xy = target.cls, target.xy
         print(f"-> {cls} at ({xy[0]:+.2f}, {xy[1]:+.2f})")
+        if args.look_only:
+            return
 
-        # 3. Drive to 1 m, look again to refine its position, then drive to 0.5 m.
+        # 3. Drive to 1 m and look again to refine its position, then park with it on the arm side.
         if np.linalg.norm(xy - here) > REFINE_AT:
             robot.drive_to(point_before(robot, xy, REFINE_AT))
-            robot.face(xy)
-            again = [d for d in look(robot, show) if d.cls == cls and np.linalg.norm(d.xy - xy) < 0.3]
-            if again:
-                xy = min(again, key=lambda d: np.linalg.norm(d.xy - xy)).xy
-        robot.drive_to(point_before(robot, xy, STANDOFF))
-        robot.face(xy)
-        look(robot, show)
-        print(f"Arrived {np.linalg.norm(xy - robot.pose()[:2]):.2f} m from the {cls}.")
+        xy = park_beside(robot, show, cls, xy)
+
+        # 4. Pick it up (switches to the gripper camera for the final alignment).
+        if args.grasp:
+            from trash_robot.grasp import grasp
+            print("Picked it up." if grasp(robot, cls, xy) else "Grasp failed.")
     except ConnectionError:
         print("The simulator stopped mid-run (was the MuJoCo viewer window closed?).")
     finally:
