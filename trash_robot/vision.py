@@ -39,9 +39,9 @@ COLOURS = {
     # camera). Red wraps around 179 -> 0, so two ranges.
     "pencil_case": [((168, 100, 100), (179, 255, 255)), ((0, 100, 100), (10, 255, 255))],
     # Bin: the light-brown rod across the middle of the grey fabric bucket. Measured H=25 S=10 V=255
-    # on the head camera: nearly white, so this also matches warm-white walls/lights. Check with
-    # `python3 -m trash_robot.capture` that only the rod gets the blue outline.
-    "bin": [((15, 0, 200), (35, 60, 255))],
+    # on the head camera: nearly white. Warm-white walls/lights can match too; patrol.find_bin keeps
+    # only a match shaped like the rod (config.ROD_*), using head depth. Pure white/grey (H=0) doesn't match.
+    "bin": [((18, 0, 225), (32, 35, 255))],
 }
 RADIUS = {"bottle": 0.033, "can": 0.033, "orange": 0.038, "block": 0.03,          # m: floor contact
           "pencil_case": 0.04}                                                     # -> centre

@@ -3,6 +3,7 @@
     python3 -m trash_robot.patrol                 # until Ctrl-C
     python3 -m trash_robot.patrol --cycles 1      # stop after one object is in the bin
     python3 -m trash_robot.patrol --headless      # no detection window
+    python3 -m trash_robot.patrol --scan-only     # one spin; print every pale patch and why it is/isn't the rod
 
 One cycle:
   1. Scan: spin on the spot in SCAN_STEP_DEG steps; at each heading tilt the head far then near and
@@ -25,7 +26,8 @@ import numpy as np
 
 from trash_robot import vision
 from trash_robot.approach import go_to, park_beside
-from trash_robot.config import (BACKOFF, BIN, BIN_EXCLUDE, BIN_SIDE_DIST, HEAD_TILT, MAX_RANGE, SCAN_STEP_DEG,
+from trash_robot.config import (BACKOFF, BIN, BIN_EXCLUDE, BIN_SIDE_DIST, HEAD_TILT, MAX_RANGE, ROD_HEIGHT,
+                                ROD_LENGTH, ROD_WIDTH, SCAN_STEP_DEG,
                                 SCAN_TILTS)
 from trash_robot.grasp import drop, grasp, ready_pose
 
@@ -46,24 +48,74 @@ class Trash:
 
 # --- seeing ----------------------------------------------------------------------------------------
 
-def find_bin(raw, depth, cam, T_world_cam):
-    """The bin's rod in one head frame, placed in 3D with depth. None if not seen."""
-    obj = vision.object_mask(raw, BIN, min_area=15, despeckle=False)   # thin rod: don't erase it
-    if obj is None:
-        return None
-    P = vision.mask_points(obj, depth, cam, T_world_cam, near=0.3, far=MAX_RANGE)  # D435i range
-    P = P[P[:, 2] > 0.03]                       # it's off the floor
-    if len(P) < 10:
-        return None
-    return Bin(np.median(P[:, :2], axis=0), float(np.percentile(P[:, 2], 95)), len(P))
+@dataclass
+class RodCandidate:
+    xy: np.ndarray
+    top_z: float
+    n: int
+    height: float       # median height above the floor (m)
+    length: float       # extent along its long side, horizontally (m)
+    width: float        # extent across, horizontally (m); depth noise makes this > the real 2.5 cm
+    rise: float         # vertical extent (m): small for a horizontal rod
+    ok: bool
+    why: str
 
 
-def look_all(robot, show):
+def rod_candidates(raw, depth, cam, T_world_cam):
+    """Every pale patch in one head frame, measured in 3D with depth and checked against the rod's
+    shape: horizontal, ~ROD_LENGTH long, thin, ROD_HEIGHT off the floor. Walls, lights, glare on
+    the floor and white paper fail one of those. A patch cut off by the image edge is rejected too:
+    its shape can't be judged (a strip of wall at the bottom of the view looks like a bar)."""
+    mask = vision.colour_mask(raw, BIN, despeckle=False)              # thin rod: don't erase it
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)))
+    n, labels, stats, _ = cv2.connectedComponentsWithStats(mask)
+    out = []
+    for k in range(1, n):
+        x, y, w, h, area = stats[k]
+        if area < 15:
+            continue
+        cut = x <= 1 or y <= 1 or x + w >= mask.shape[1] - 1 or y + h >= mask.shape[0] - 1
+        P = vision.mask_points((labels == k).astype(np.uint8), depth, cam, T_world_cam, near=0.3, far=MAX_RANGE)
+        if len(P) < 10:
+            continue
+        xy = P[:, :2]
+        c = np.median(xy, axis=0)
+        _, V = np.linalg.eigh(np.cov((xy - c).T))
+        along, across = (xy - c) @ V[:, 1], (xy - c) @ V[:, 0]
+        span = lambda v: float(np.percentile(v, 95) - np.percentile(v, 5))
+        length, width, rise = span(along), span(across), span(P[:, 2])
+        height = float(np.median(P[:, 2]))
+        checks = [(ROD_HEIGHT[0] < height < ROD_HEIGHT[1], f"height {height:.2f} m"),
+                  (0.4 * ROD_LENGTH < length < 1.5 * ROD_LENGTH, f"length {length:.2f} m"),
+                  (width < max(0.15, 4 * ROD_WIDTH) and length > 2.5 * width, f"width {width:.2f} m"),
+                  (rise < 0.15, f"vertical extent {rise:.2f} m"),
+                  (not cut, "cut off by the image edge")]
+        bad = [why for good, why in checks if not good]
+        out.append(RodCandidate(c, float(np.percentile(P[:, 2], 95)), len(P), height, length, width, rise,
+                                not bad, ", ".join(bad) or "rod-shaped"))
+    return out
+
+
+def find_bin(raw, depth, cam, T_world_cam, verbose=False):
+    """The bin (its rod) in one head frame, or None: the biggest pale patch shaped like the rod."""
+    cands = rod_candidates(raw, depth, cam, T_world_cam)
+    if verbose:
+        for r in cands:
+            print(f"    pale patch at ({r.xy[0]:+.2f}, {r.xy[1]:+.2f}): {'ROD' if r.ok else 'rejected'} "
+                  f"(h {r.height:.2f}, len {r.length:.2f}, wid {r.width:.2f}, rise {r.rise:.2f}; {r.why})")
+    rods = [r for r in cands if r.ok]
+    if not rods:
+        return None
+    r = max(rods, key=lambda r: r.n)
+    return Bin(r.xy, r.top_z, r.n)
+
+
+def look_all(robot, show, verbose=False):
     """One head frame: (trash detections, bin or None)."""
     raw, depth, T = robot.snapshot_rgbd()
     upright = cv2.rotate(raw, cv2.ROTATE_90_CLOCKWISE)
     dets = vision.detect(upright, T, robot.camera)
-    b = find_bin(raw, depth, robot.camera, T)
+    b = find_bin(raw, depth, robot.camera, T, verbose)
     if show:
         img = vision.draw(upright, dets)
         if b is not None:
@@ -97,7 +149,7 @@ def merge_bins(bins):
                float(np.average([b.top_z for b in agree], weights=w)), int(w.sum()))
 
 
-def scan(robot, show):
+def scan(robot, show, verbose=False):
     """Spin a full turn, looking far and near at each heading. -> (list of Trash, Bin or None)."""
     steps = round(360 / SCAN_STEP_DEG)
     tilts = list(SCAN_TILTS)
@@ -105,7 +157,7 @@ def scan(robot, show):
     for i in range(steps):
         for tilt in tilts:
             robot.move_head(0.0, tilt)
-            ds, b = look_all(robot, show)
+            ds, b = look_all(robot, show, verbose)
             here = robot.pose()[:2]
             dets += [d for d in ds if np.linalg.norm(d.xy - here) < MAX_RANGE]
             if b is not None:
@@ -199,6 +251,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--headless", action="store_true", help="no detection window")
     ap.add_argument("--cycles", type=int, default=None, help="stop after this many objects are in the bin")
+    ap.add_argument("--scan-only", action="store_true", help="one spin, print what it sees, don't pick up")
     args = ap.parse_args()
     show = bool(os.environ.get("DISPLAY")) and not args.headless
 
@@ -208,7 +261,14 @@ def main():
         robot.start()
         if not robot.homed():
             raise SystemExit("Home the robot first: stretch_robot_home.py")
-        patrol(robot, show, args.cycles)
+        if args.scan_only:
+            trash, bin_ = scan(robot, show, verbose=True)
+            print("bin:", "not found" if bin_ is None else
+                  f"({bin_.xy[0]:+.2f}, {bin_.xy[1]:+.2f}), top {bin_.top_z:.2f} m")
+            for t in trash:
+                print(f"{t.cls} at ({t.xy[0]:+.2f}, {t.xy[1]:+.2f}) ({t.n} looks)")
+        else:
+            patrol(robot, show, args.cycles)
     except KeyboardInterrupt:
         print("Stopped.")
     finally:

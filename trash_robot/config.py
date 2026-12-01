@@ -23,6 +23,9 @@ GRASP_MIN_Z = 0.015              # m: never put the grasp centre lower than this
 MAX_LIFT = 1.05                  # m: lift's top, with a little margin
 
 # Bin + patrol (real robot).
+ROD_LENGTH = 0.46                # m: the bin's rod (1.5 ft), lying across the middle of the bucket
+ROD_WIDTH = 0.025                # m: (1 in)
+ROD_HEIGHT = (0.10, 1.00)        # m: the rod's height above the floor must be in this range
 BIN_SIDE_DIST = 0.50             # m: park with the bin this far to the right (room for its rim)
 DROP_CLEARANCE = 0.15            # m: grasp centre this far above the bin's top (rod) when letting go
 BIN_EXCLUDE = 0.45               # m: ignore trash this close to the bin (it's what we just dropped)
