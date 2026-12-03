@@ -129,6 +129,11 @@ def main():
     if not (MODEL_FILE.exists() and importlib.util.find_spec("ultralytics")):
         print("[sim] No YOLO weights/ultralytics here: finding the sim objects by colour instead.")
         vision.detect_trash = colour_detect_trash
+    else:
+        # Load the model (and with it all of torch) before MuJoCo is imported below: the other way
+        # round, importing torchvision segfaults (seen with mujoco 3.2.6 + torch 2.14).
+        print("[sim] Loading the YOLO model...")
+        vision.detect_trash(np.zeros((vision.RAW_W, vision.RAW_H, 3), np.uint8))
 
     from trash_robot.robot import Robot
     robot = Robot(headless=not args.viewer)
