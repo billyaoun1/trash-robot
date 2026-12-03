@@ -57,13 +57,63 @@ def _rot_axis(axis, q):
     return np.eye(3) + math.sin(q) * K + (1 - math.cos(q)) * K @ K
 
 
+def find_gripper_urdf():
+    """Generic URDF that has the D405 gripper camera (DW3 wrist + SG3 gripper), for robots whose calibrated
+    URDF was exported for a different tool. Override with TRASH_GRIPPER_URDF=/path/to/urdf."""
+    if os.environ.get("TRASH_GRIPPER_URDF"):
+        return os.environ["TRASH_GRIPPER_URDF"]
+    try:
+        import stretch_urdf
+    except ImportError:
+        return None
+    fleet_id = os.environ.get("HELLO_FLEET_ID", "").lower()
+    models = ["RE2V0"] if "re2" in fleet_id else ["SE3"] if "se3" in fleet_id else ["RE2V0", "SE3"]
+    for m in models:
+        found = sorted(glob.glob(os.path.join(os.path.dirname(stretch_urdf.__file__), m, "*_dw3_tool_sg3.urdf")))
+        if found:
+            return found[0]
+    return None
+
+
+def _joints(urdf_path):
+    root = ET.parse(urdf_path).getroot()
+    return root, {j.find("child").get("link"): j for j in root.findall("joint")}
+
+
+def _walk(joints, l, chain, stop=None):
+    """Append the joints from link l up toward the root (until stop, if given); return where it stopped."""
+    while l in joints and l != stop:
+        j = joints[l]
+        o = j.find("origin")
+        xyz = [float(v) for v in (o.get("xyz", "0 0 0") if o is not None else "0 0 0").split()]
+        rpy = [float(v) for v in (o.get("rpy", "0 0 0") if o is not None else "0 0 0").split()]
+        T = np.eye(4)
+        T[:3, :3], T[:3, 3] = _rot_rpy(*rpy), xyz
+        a = j.find("axis")
+        axis = [float(v) for v in a.get("xyz").split()] if a is not None else [1.0, 0.0, 0.0]
+        chain.append((j.get("name"), j.get("type"), T, axis))
+        l = j.find("parent").get("link")
+    return l
+
+
+GRAFT_LINK = "link_wrist_yaw"   # where a borrowed end-of-arm chain is attached to the calibrated arm
+
+
 class LinkFK:
     """Forward kinematics from base_link to one link, parsed straight from the URDF (no deps)."""
 
     def __init__(self, urdf_path, link):
-        root = ET.parse(urdf_path).getroot()
-        joints = {j.find("child").get("link"): j for j in root.findall("joint")}
+        root, joints = _joints(urdf_path)
         chain, l = [], link
+        if l not in joints and l.startswith("gripper_camera"):
+            # The calibrated URDF was exported for a tool without the D405 (e.g. tool_stretch_dex_wrist).
+            # Borrow wrist + camera geometry from the generic DW3/SG3 URDF and attach it at the wrist yaw link.
+            generic = find_gripper_urdf()
+            if generic:
+                _, gjoints = _joints(generic)
+                if _walk(gjoints, l, [], stop=GRAFT_LINK) == GRAFT_LINK and GRAFT_LINK in joints:
+                    print(f"Note: {urdf_path} has no {l}; using the uncalibrated wrist/camera from {generic}")
+                    l = _walk(gjoints, l, chain, stop=GRAFT_LINK)
         if l not in joints and l.endswith("_color_optical_frame"):
             # Calibrated URDFs are built with use_nominal_extrinsics=false, which drops the RealSense optical
             # frames (the ROS camera node normally publishes them). Add the fixed step from the xacro back in.
@@ -73,17 +123,7 @@ class LinkFK:
                 T[:3, :3] = _rot_rpy(-math.pi / 2, 0.0, -math.pi / 2)
                 chain.append((l + "_nominal", "fixed", T, [1.0, 0.0, 0.0]))
                 l = cam_link
-        while l in joints:
-            j = joints[l]
-            o = j.find("origin")
-            xyz = [float(v) for v in (o.get("xyz", "0 0 0") if o is not None else "0 0 0").split()]
-            rpy = [float(v) for v in (o.get("rpy", "0 0 0") if o is not None else "0 0 0").split()]
-            T = np.eye(4)
-            T[:3, :3], T[:3, 3] = _rot_rpy(*rpy), xyz
-            a = j.find("axis")
-            axis = [float(v) for v in a.get("xyz").split()] if a is not None else [1.0, 0.0, 0.0]
-            chain.append((j.get("name"), j.get("type"), T, axis))
-            l = j.find("parent").get("link")
+        l = _walk(joints, l, chain)
         if l != "base_link":
             cams = sorted(n.get("name") for n in root.findall("link") if "camera" in n.get("name", ""))
             raise ValueError(f"{link} doesn't connect to base_link in {urdf_path} (chain stops at {l}). "
@@ -272,14 +312,15 @@ class RealRobot(Driver):
 
     # --- arm ---
 
-    def _wait_joint(self, get, goal, tol, timeout):
-        """Wait until a joint reaches goal, or stops moving (e.g. it hit something). True if reached."""
+    def _wait_joint(self, get, goal, tol, timeout, still=0.002):
+        """Wait until a joint reaches goal, or stops moving (e.g. it hit something). True if reached.
+        still: a joint that moves less than this in 0.7 s has stopped (same units as get())."""
         t0, last, still_since = self.now(), get(), None
         while self.is_running() and self.now() - t0 < timeout:
             pos = get()
             if abs(pos - goal) < tol:
                 return True
-            if abs(pos - last) > 0.002:
+            if abs(pos - last) > still:
                 last, still_since = pos, None
             elif still_since is None:
                 still_since = self.now()
@@ -291,7 +332,10 @@ class RealRobot(Driver):
     def lift_to(self, z):
         self.r.lift.move_to(float(z))
         self.r.push_command()
-        return self._wait_joint(lambda: self.r.lift.status["pos"], z, 0.01, timeout=15)
+        return self._wait_joint(self.lift_pos, z, 0.01, timeout=20)
+
+    def lift_pos(self):
+        return self.r.lift.status["pos"]
 
     def arm_to(self, ext):
         self.r.arm.move_to(float(ext))
@@ -306,9 +350,12 @@ class RealRobot(Driver):
                     for j, g in goals.items()])
 
     def gripper(self, pos):
+        """Move the gripper to pos (-100 closed .. 100 open). Returns where it ended up (same units)."""
         self.r.end_of_arm.move_to("stretch_gripper", float(pos))
-        self._wait_joint(self.gripper_pos, pos, 3.0, timeout=5)   # stops early when it closes on something
+        # stops early when it closes on something
+        self._wait_joint(self.gripper_pos, pos, 3.0, timeout=5, still=1.0)
         return self.gripper_pos()
 
     def gripper_pos(self):
-        return self.r.end_of_arm.status["stretch_gripper"]["pos"]
+        """Gripper position in move_to's units (-100..100). Note status["pos"] is radians, not this."""
+        return self.r.end_of_arm.status["stretch_gripper"]["pos_pct"]

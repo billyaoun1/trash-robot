@@ -62,13 +62,19 @@ def detect_trash(bgr: np.ndarray, conf: float = DETECT_CONF, classes=None) -> li
     return sorted(out, key=lambda d: -d.conf)
 
 
-def object_mask(bgr: np.ndarray, cls: str | None = None, conf: float = DETECT_CONF) -> np.ndarray | None:
+def object_mask(bgr: np.ndarray, cls: str | None = None, conf: float = DETECT_CONF,
+                max_area_frac: float | None = None) -> np.ndarray | None:
     """Close-up camera (gripper): 0/255 mask of the box of the best trash detection, or None.
 
     Prefers a detection of `cls` (the head camera's label), but takes any trash class: the label
     can change from up close. The box includes some floor; grasp.locate drops it using depth.
+    max_area_frac: ignore boxes covering more than this fraction of the image (e.g. the robot's own base).
     """
     dets = detect_trash(bgr, conf)
+    if max_area_frac is not None:
+        h, w = bgr.shape[:2]
+        dets = [d for d in dets
+                if (d.box[2] - d.box[0]) * (d.box[3] - d.box[1]) <= max_area_frac * w * h]
     if not dets:
         return None
     same = [d for d in dets if d.cls == cls]
