@@ -11,7 +11,8 @@ One cycle:
      markers on its sides give its centre and rim height; see config.BIN_DETECTOR).
   2. Pick the trash farthest from the bin (closest to the robot if the bin isn't known yet).
      Trash within BIN_EXCLUDE of the bin is ignored: that's what was just dropped.
-  3. Drive over, park with it on the arm side, grasp (approach.py / grasp.py, unchanged).
+  3. Drive over, park with it on the arm side, grasp (approach.py / grasp.py). Drives go round the
+     other trash and the bin seen in the scan, not through them (approach.route).
   4. Drive to the bin, park with it on the arm side, lift above its top, reach over it, let go.
   5. Face the bin and back away BACKOFF, then go to 1.
 """
@@ -26,8 +27,8 @@ import numpy as np
 
 from trash_robot import vision
 from trash_robot.approach import go_to, park_beside
-from trash_robot.config import (BACKOFF, BIN, BIN_DETECTOR, BIN_EXCLUDE, BIN_SIDE_DIST, HEAD_TILT, MAX_RANGE,
-                                SCAN_STEP_DEG, SCAN_TILTS)
+from trash_robot.config import (AVOID_BIN, AVOID_TRASH, BACKOFF, BIN, BIN_DETECTOR, BIN_EXCLUDE, BIN_SIDE_DIST,
+                                HEAD_TILT, MAX_RANGE, SCAN_STEP_DEG, SCAN_TILTS)
 from trash_robot.grasp import drop, grasp, ready_pose
 
 
@@ -146,8 +147,9 @@ def choose(trash, bin_, robot, failed):
 
 # --- doing ----------------------------------------------------------------------------------------
 
-def deliver(robot, show, bin_):
-    """Drive to the bin, park with it on the arm side, drop, back away. Returns the updated Bin."""
+def deliver(robot, show, bin_, avoid=()):
+    """Drive to the bin (round the (xy, radius) things in `avoid`), park with it on the arm side, drop,
+    back away. Returns the updated Bin."""
     latest = {"bin": bin_}
 
     def relook(xy):
@@ -158,7 +160,7 @@ def deliver(robot, show, bin_):
         return xy
 
     print(f"To the bin at ({bin_.xy[0]:+.2f}, {bin_.xy[1]:+.2f})")
-    go_to(robot, bin_.xy)
+    go_to(robot, bin_.xy, avoid)
     park_beside(robot, show, BIN, bin_.xy, side_dist=BIN_SIDE_DIST, relook=relook)
     b = latest["bin"]
     drop(robot, robot.to_base(b.xy), b.top_z)
@@ -185,7 +187,8 @@ def patrol(robot, show, cycles=None):
             continue
 
         print(f"-> {target.cls} at ({target.xy[0]:+.2f}, {target.xy[1]:+.2f})")
-        go_to(robot, target.xy)
+        others = [(t.xy, AVOID_TRASH) for t in trash if t is not target]    # don't drive through the rest
+        go_to(robot, target.xy, others + ([] if bin_ is None else [(bin_.xy, AVOID_BIN)]))
         xy = park_beside(robot, show, target.cls, target.xy)
         if not grasp(robot, target.cls, xy):
             print("  grasp failed; back to scanning")
@@ -200,7 +203,7 @@ def patrol(robot, show, cycles=None):
         if bin_ is None:
             print("Can't find the bin (check what capture.py sees of it). Stopping, still holding it.")
             return
-        bin_ = deliver(robot, show, bin_)
+        bin_ = deliver(robot, show, bin_, others)
         done += 1
         print(f"Delivered {done} so far.")
 

@@ -13,7 +13,7 @@ import cv2
 import numpy as np
 
 from trash_robot import vision
-from trash_robot.config import ARM_X, HEAD_PANS, REFINE_AT, SIDE_DIST
+from trash_robot.config import ARM_X, AVOID_MARGIN, HEAD_PANS, REFINE_AT, SIDE_DIST
 
 
 def look(robot, show):
@@ -60,10 +60,60 @@ def park_beside(robot, show, cls, xy, side_dist=SIDE_DIST, relook=None):
     return xy
 
 
-def go_to(robot, xy):
-    """Drive to REFINE_AT short of xy if it's farther than that (park_beside does the rest)."""
-    if np.linalg.norm(xy - robot.pose()[:2]) > REFINE_AT:
-        robot.drive_to(point_before(robot, xy, REFINE_AT))
+def route(start, goal, avoid, depth=4):
+    """Waypoints for driving from start to goal in straight legs (goal is the last one), going round
+    the things in `avoid`: (xy, radius) pairs the base's centre should stay `radius` away from.
+
+    Takes the first thing the straight line passes too close to, puts a waypoint beside it (on the side
+    the line already favours, radius + AVOID_MARGIN out), and plans both halves again the same way.
+    Things already within their radius of the start or the goal are ignored: no route can fix those.
+    """
+    start, goal = np.asarray(start, float), np.asarray(goal, float)
+    length = float(np.linalg.norm(goal - start))
+    if depth == 0 or length < 1e-6:
+        return [goal]
+    u = (goal - start) / length
+    first = None
+    for c, r in avoid:
+        c = np.asarray(c, float)
+        if np.linalg.norm(c - start) < r or np.linalg.norm(c - goal) < r:
+            continue
+        along = float((c - start) @ u)
+        side = float(u[0] * (c - start)[1] - u[1] * (c - start)[0])     # + = the thing is to the path's left
+        if 0.0 < along < length and abs(side) < r and (first is None or along < first[0]):
+            first = (along, c, r, side)
+    if first is None:
+        return [goal]
+    _, c, r, side = first
+    left = np.array([-u[1], u[0]])
+    waypoint = c + (-1.0 if side >= 0 else 1.0) * left * (r + AVOID_MARGIN)
+    return route(start, waypoint, avoid, depth - 1) + route(waypoint, goal, avoid, depth - 1)
+
+
+def stop_point(here, xy, dist, avoid):
+    """Where to stop `dist` short of xy: on the straight line from `here` if that spot is clear,
+    otherwise the nearest clear spot round the circle of radius `dist` about xy (tried in 15 deg
+    steps either way, up to 120 deg). Falls back to the straight-line spot if nothing is clear."""
+    here, xy = np.asarray(here, float), np.asarray(xy, float)
+    back = (here - xy) / np.linalg.norm(here - xy)
+    for deg in [0] + [sign * d for d in range(15, 121, 15) for sign in (1, -1)]:
+        c, s = np.cos(np.radians(deg)), np.sin(np.radians(deg))
+        p = xy + dist * np.array([c * back[0] - s * back[1], s * back[0] + c * back[1]])
+        if all(np.linalg.norm(p - np.asarray(o, float)) >= r for o, r in avoid):
+            return p
+    return xy + dist * back
+
+
+def go_to(robot, xy, avoid=()):
+    """Drive to REFINE_AT short of xy if it's farther than that (park_beside does the rest), going
+    round the (xy, radius) things in `avoid` (other trash, the bin) instead of through them."""
+    here = robot.pose()[:2]
+    if np.linalg.norm(xy - here) > REFINE_AT:
+        legs = route(here, stop_point(here, xy, REFINE_AT, avoid), avoid)
+        if len(legs) > 1:
+            print(f"  going round {len(legs) - 1} thing(s) on the way")
+        for point in legs:
+            robot.drive_to(point)
 
 
 def main():

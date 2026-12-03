@@ -54,3 +54,6 @@ BACKOFF = 0.7                    # m: back away from the bin this far before sca
 SCAN_STEP_DEG = 40               # spin this much between looks (head camera sees ~42 deg across)
 SCAN_TILTS = (-0.5, -1.0)        # rad: look far, then near, at every heading
 MAX_RANGE = 4.0                  # m: ignore detections farther than this (too unreliable)
+AVOID_TRASH = 0.30               # m: when driving, keep the base's centre this far from other trash
+AVOID_BIN = 0.60                 # m: ... and this far from the bin's centre (on the way to trash)
+AVOID_MARGIN = 0.10              # m: a detour's waypoint is this much farther out than that
