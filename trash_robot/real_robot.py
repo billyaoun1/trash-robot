@@ -56,7 +56,7 @@ def _rot_axis(axis, q):
     K = np.array([[0, -k[2], k[1]], [k[2], 0, -k[0]], [-k[1], k[0], 0]])
     return np.eye(3) + math.sin(q) * K + (1 - math.cos(q)) * K @ K
 
-
+# This was for an error i (jesse) was having. wonder if it could be removed
 def find_gripper_urdf():
     """Generic URDF that has the D405 gripper camera (DW3 wrist + SG3 gripper), for robots whose calibrated
     URDF was exported for a different tool. Override with TRASH_GRIPPER_URDF=/path/to/urdf."""

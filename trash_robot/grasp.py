@@ -281,7 +281,7 @@ def pick(robot, seen):
           f"{'stopped short: holding it' if held else 'closed all the way: missed'}")
     return held
 
-
+# This does NOT work rn. We need a better way to confirm pickups.
 def grasp(robot, cls, xy_world, show=False):
     """Pick up `cls`, whose floor position (odometry frame) the head camera estimated. True if held.
 

@@ -75,7 +75,6 @@ def main():
     robot = Robot(headless=args.headless)
     try:
         robot.start()
-        # 1. Sweep the head right to left across HEAD_PANS (the body doesn't turn).
         dets = []
         for pan in HEAD_PANS:
             robot.move_head(pan)
@@ -103,6 +102,7 @@ def main():
         # 4. Pick it up (switches to the gripper camera for the final alignment).
         #    Keep trying until it's held: grasp() retries with the gripper camera on its own; if that
         #    loses the object, re-park with the head camera and go again. Ctrl-C to give up.
+        # !!!! We need a better way to determine if an object is picked up. This does not work right now.
         if args.grasp:
             from trash_robot.grasp import grasp
             while not grasp(robot, cls, xy, show):

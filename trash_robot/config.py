@@ -10,8 +10,7 @@ DETECT_CONF = 0.25               # minimum YOLO confidence
 OBJECT_RADIUS = 0.04             # m: floor contact (box bottom) -> object centre
 
 HEAD_TILT = -0.8                 # rad; camera sees the floor from ~0.25 m to ~6 m
-# Head pan: + is left (CCW from above), - is right (toward the arm). Joint limits are about +1.72 / -4.07.
-# Sweep about 63 deg right to 63 deg left (not the full range); steps < the camera's ~1 rad horizontal FOV so views overlap.
+
 HEAD_PANS = (-1.1, -0.55, 0.0, 0.55, 1.1)
 REFINE_AT = 1.0                  # m: stop here first and look again
 SIDE_DIST = 0.45                 # m: park with the object this far to the robot's right (arm side)
