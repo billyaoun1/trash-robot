@@ -33,8 +33,9 @@ def point_before(robot, xy, dist):
 
 
 def refine(robot, show, cls, xy):
-    """Look again; keep the nearby detection of the same object if there is one."""
-    again = [d for d in look(robot, show) if d.cls == cls and np.linalg.norm(d.xy - xy) < 0.3]
+    """Look again; keep the nearby detection if there is one (whatever its label: YOLO can relabel
+    the same object from a different distance)."""
+    again = [d for d in look(robot, show) if np.linalg.norm(d.xy - xy) < 0.3]
     return min(again, key=lambda d: np.linalg.norm(d.xy - xy)).xy if again else xy
 
 

@@ -79,15 +79,17 @@ def look_all(robot, show, verbose=False):
 
 
 def cluster(dets, radius=0.3):
-    """Same object seen from several looks -> one Trash at the mean position."""
+    """Same object seen from several looks -> one Trash at the mean position. Grouped by position
+    only: YOLO can label one object differently from look to look; the most common label is kept."""
     groups = []
     for d in dets:
-        g = next((g for g in groups if g[0] == d.cls and np.linalg.norm(np.mean(g[1], axis=0) - d.xy) < radius), None)
+        g = next((g for g in groups if np.linalg.norm(np.mean(g[1], axis=0) - d.xy) < radius), None)
         if g:
+            g[0].append(d.cls)
             g[1].append(d.xy)
         else:
-            groups.append((d.cls, [d.xy]))
-    return [Trash(c, np.mean(xs, axis=0), len(xs)) for c, xs in groups]
+            groups.append(([d.cls], [d.xy]))
+    return [Trash(max(set(cs), key=cs.count), np.mean(xs, axis=0), len(xs)) for cs, xs in groups]
 
 
 def merge_bins(bins):
