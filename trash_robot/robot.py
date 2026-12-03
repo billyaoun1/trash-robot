@@ -1,4 +1,5 @@
 """Talks to the Stretch MuJoCo sim: head camera snapshots, head moves, base driving."""
+import cv2
 import numpy as np
 
 from stretch_mujoco import utils as sm_utils
@@ -66,6 +67,15 @@ class Robot(Driver):
         c, s = np.cos(st.base.theta), np.sin(st.base.theta)
         base[:2, :2], base[:2, 3] = [[c, -s], [s, c]], (st.base.x, st.base.y)
         return np.ascontiguousarray(img), base @ self.urdf.get_transform(joints, "camera_color_optical_frame")
+
+    def snapshot_rgbd(self):
+        """(raw head BGR, None, camera pose), like RealRobot.snapshot_rgbd but with no depth: raw is the
+        sideways image self.camera describes. Enough for the marker bin detector (patrol.py)."""
+        img, T = self.snapshot()
+        return cv2.rotate(img, cv2.ROTATE_90_COUNTERCLOCKWISE), None, T
+
+    def homed(self):
+        return True
 
     def pose(self):
         return np.array(self.sim.get_base_pose())

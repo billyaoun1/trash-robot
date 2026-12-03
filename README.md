@@ -6,7 +6,9 @@ away, spin and scan for more** (`patrol.py`).
 Trash detection is a YOLO waste model (`waste_detection_model.pt` in the repo root, classes
 Glass/Metal/Paper/Plastic/Waste, needs `ultralytics`); it looks for the classes in `config.TARGETS`
 (all of them by default). The weights are gitignored (`*.pt`), so copy the file onto the robot by hand.
-The bin is still found by colour (`vision.COLOURS["bin"]`: the rod of the test bin).
+The bin is found by the ArUco markers taped to its sides (`python3 -m trash_robot.markers` makes the
+sheets to print; see `config.BIN_*`). `config.BIN_DETECTOR = "rod"` goes back to the first test bin,
+found by its rod's colour.
 
 ## Run
     python3 -m trash_robot.approach                              # with the MuJoCo viewer (run on the VM desktop)
@@ -21,6 +23,8 @@ The bin is still found by colour (`vision.COLOURS["bin"]`: the rod of the test b
     python3 -m trash_robot.approach --real --grasp               # ... then pick it up
     python3 -m trash_robot.patrol                                # full loop until Ctrl-C (--cycles N to stop)
 
+    python3 -m trash_robot.patrol --headless                     # ... with no windows (over SSH, no monitor)
+
 Needs `stretch_body` and `pyrealsense2` (both preinstalled on the robot), not `stretch_mujoco`.
 Don't run it while the ROS driver or a RealSense ROS node is up. Positions are in the wheel-odometry
 frame, which is zero where the robot was when the program started.
@@ -30,8 +34,10 @@ The scene is symlinked into the installed `stretch_mujoco` package's `models/` d
 
 ## How it works
 - `vision.py`: finds trash with the YOLO model in the head camera image, then places each on
-  the floor by casting the camera ray through the bottom of its box down to z = 0. Also the bin's
-  rod by colour (HSV range + long thin rectangle).
+  the floor by casting the camera ray through the bottom of its box down to z = 0. Also the bin:
+  the pose of each ArUco marker on its sides (from the marker's known size) gives the bin's centre
+  and rim height.
+- `markers.py`: makes the marker sheets to print, and the same markers for the sim scene's bin.
 - `robot.py`: talks to the sim: head moves, camera snapshot + camera pose (from the URDF).
 - `real_robot.py`: same interface on the real robot (stretch_body + RealSense; camera pose from the
   robot's calibrated URDF).
@@ -43,8 +49,10 @@ The scene is symlinked into the installed `stretch_mujoco` package's `models/` d
   the head camera's estimate, then use YOLO on the D405 image + its depth (floor points dropped)
   to correct the arm/base by the remaining error, roll the wrist across the object's short side, lower, close, lift.
   Saves what the gripper camera saw to `captures/`. `drop()` lifts above the bin, reaches over, lets go.
-- `patrol.py`: spin in place looking far/near with the head; find trash (floor) and the bin (rod
-  colour + head depth); go for the trash farthest from the bin; grasp; deliver; back away; repeat.
+- `patrol.py`: spin in place looking far/near with the head; find trash (floor) and the bin (its
+  markers); go for the trash farthest from the bin; grasp; deliver; back away; repeat.
+- `sim_patrol.py`: the same loop in the sim with a pretend grasp and drop, to test everything but the hand:
+  `MUJOCO_GL=osmesa python3 -m trash_robot.sim_patrol --cycles 4`.
 - `config.py`: distances and head angles.
 
 ## Tests
