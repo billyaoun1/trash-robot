@@ -8,7 +8,6 @@ log/
 datasets/
 runs/
 models/
-*.pt
 MUJOCO_LOG.TXT
 captures/
 markers/*.png

@@ -84,7 +84,6 @@ def main():
     robot = Robot(headless=args.headless)
     try:
         robot.start()
-        # 1. Look right, centre, left (the body doesn't turn).
         dets = []
         for pan in HEAD_PANS:
             robot.move_head(pan)
@@ -109,9 +108,15 @@ def main():
         xy = park_beside(robot, show, cls, xy)
 
         # 4. Pick it up (switches to the gripper camera for the final alignment).
+        #    Keep trying until it's held: grasp() retries with the gripper camera on its own; if that
+        #    loses the object, re-park with the head camera and go again. Ctrl-C to give up.
+        # !!!! We need a better way to determine if an object is picked up. This does not work right now.
         if args.grasp:
             from trash_robot.grasp import grasp
-            print("Picked it up." if grasp(robot, cls, xy) else "Grasp failed.")
+            while not grasp(robot, cls, xy, show):
+                print("Grasp failed; repositioning and trying again.")
+                xy = park_beside(robot, show, cls, xy)
+            print("Picked it up.")
     except ConnectionError:
         print("The simulator stopped mid-run (was the MuJoCo viewer window closed?).")
     finally:
