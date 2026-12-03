@@ -33,6 +33,9 @@ GRIPPER_OPEN = 50
 GRIPPER_CLOSE = -100             # current-limited, so it stops on the object
 GRIPPER_CLOSED_TOL = 5           # gripper within this of GRIPPER_CLOSE after closing = closed all the way
                                  # (nothing in it); stopped wider than that = holding something
+HELD_CHECK = "camera"            # after closing and lifting, how to tell if the object is in the gripper.
+                                 # "camera": look down with the gripper camera; if the object is still lying
+                                 # where it was, it was missed. "gripper": by how far the gripper closed.
 GRASP_BELOW_TOP = 0.02           # m: grasp centre this far below the object's top surface
 GRASP_MIN_Z = 0.015              # m: never put the grasp centre lower than this
 CENTRE_FRAC = 0.15               # aligned when the grasp centre is within this fraction of the box's

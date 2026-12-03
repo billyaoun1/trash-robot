@@ -1,0 +1,33 @@
+"""The camera held check's decision, with a stand-in robot and a scripted gripper-camera result."""
+import numpy as np
+import pytest
+
+from trash_robot import grasp
+
+GRIPPER_Z = 0.30        # m: grasp centre height while hovering after the lift
+
+
+class FakeRobot:
+    def T_base(self, link):
+        T = np.eye(4)
+        T[2, 3] = GRIPPER_Z
+        return T
+
+
+def seen(xy, top_z):
+    return grasp.Seen(np.array(xy), top_z, None, 500, np.array(xy))
+
+
+TARGET = seen((1.00, 0.50), 0.066)       # a can lying where the robot went to grasp it
+
+
+@pytest.mark.parametrize("after, on_floor", [
+    (None, False),                                  # nothing under the gripper any more: it's in the hand
+    (seen((1.01, 0.49), 0.066), True),              # same object, same place, same height: missed
+    (seen((1.04, 0.53), 0.035), True),              # knocked over next to where it was: still missed
+    (seen((1.00, 0.50), 0.275), False),             # trash up at the gripper's height: hanging in the fingers
+    (seen((1.30, 0.50), 0.066), False),             # a different piece of trash 30 cm away
+])
+def test_still_on_floor(monkeypatch, after, on_floor):
+    monkeypatch.setattr(grasp, "locate", lambda *a, **k: after)
+    assert grasp.still_on_floor(FakeRobot(), "Metal", TARGET) == on_floor

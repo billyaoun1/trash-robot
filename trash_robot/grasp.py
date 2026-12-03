@@ -18,7 +18,9 @@ Steps:
      projects near the middle of the YOLO box (within CENTRE_FRAC of its width/height).
   3. Roll the wrist so the fingers close across the object's short side; check once more.
   4. Lower the lift until the grasp centre is just below the top surface, close, lift back up.
-  5. Check it's held: if the gripper closed all the way, it has nothing; if it stopped short, it has the object.
+  5. Check it's held (config.HELD_CHECK). "camera": look down again with the gripper camera; if the object
+     is still lying where it was, it was missed. "gripper": if the gripper closed all the way, it has
+     nothing; if it stopped short, it has the object.
   6. Missed? Start over from step 1 (same sequence as the first attempt), hovering over where the gripper
      camera last saw the object. If the gripper camera loses the object,
      stow the arm and let the caller re-park with the head camera (approach.py does, until it's held).
@@ -32,7 +34,7 @@ import numpy as np
 
 from trash_robot import vision
 from trash_robot.config import (CENTRE_FRAC, DROP_CLEARANCE, GRIPPER_MAX_BOX_FRAC, GRASP_BELOW_TOP, GRASP_MIN_Z,
-                                GRIPPER_CLOSE, GRIPPER_CLOSED_TOL, GRIPPER_OPEN, MAX_LIFT, PREGRASP_LIFT)
+                                GRIPPER_CLOSE, GRIPPER_CLOSED_TOL, GRIPPER_OPEN, HELD_CHECK, MAX_LIFT, PREGRASP_LIFT)
 
 GRASP_CENTER = "link_grasp_center"
 FINGERS = ("link_gripper_fingertip_left", "link_gripper_fingertip_right")
@@ -43,6 +45,9 @@ MAX_BASE_FIX = 0.35         # m: don't correct the base by more than this with t
 ARM_RETRACTED = 0.03        # m: arm extension below this counts as fully retracted (gripper beside the base)
 RETRACTED_MIN_Z = 0.25      # m: with the arm retracted, never lower the grasp centre below this (base below)
 BELOW_FINGERS = 0.02        # m: depth points higher than (grasp centre - this) are the gripper itself
+SAME_SPOT = 0.12            # m: held check: an object this close to where the target was is the target
+HANGING = 0.06              # m: held check: an object whose top is within this of the grasp centre's height
+                            # is hanging in the gripper, not lying on the floor
 DEBUG_DIR = Path(__file__).resolve().parent.parent / "captures"
 
 
@@ -262,7 +267,24 @@ def align(robot, cls, show=False):
     return seen
 
 
-def pick(robot, seen):
+def still_on_floor(robot, cls, seen, show=False):
+    """Held check by camera, after closing and lifting back to hover height: is the object still lying
+    where it was? Looks down with the gripper camera exactly as alignment did. If it sees trash on the
+    floor within SAME_SPOT of where the target was, the grasp missed. Trash it sees up at the gripper's
+    own height is the object hanging in the fingers, and seeing nothing means the floor is clear."""
+    s = locate(robot, cls, show=show, note="held check")
+    if s is None:
+        print("  held check: floor is clear under the gripper")
+        return False
+    gc_z = robot.T_base(GRASP_CENTER)[2, 3]
+    moved = float(np.linalg.norm(s.world - seen.world))
+    on_floor = s.top_z < gc_z - HANGING and moved < SAME_SPOT
+    print(f"  held check: sees trash with its top at {s.top_z:.3f} m (gripper at {gc_z:.3f} m), "
+          f"{moved * 100:.0f} cm from where the target was: {'still on the floor' if on_floor else 'not the target on the floor'}")
+    return on_floor
+
+
+def pick(robot, cls, seen, show=False):
     """Descend onto `seen`, close, lift back to hover height. True if it's in the gripper, False if missed,
     None if it didn't try because the arm is fully retracted (too close to the base to descend safely)."""
     z_goal = max(seen.top_z - GRASP_BELOW_TOP, GRASP_MIN_Z)
@@ -283,6 +305,11 @@ def pick(robot, seen):
     held = pos > GRIPPER_CLOSE + GRIPPER_CLOSED_TOL
     print(f"  gripper at {pos:.0f} (fully closed is {GRIPPER_CLOSE}): "
           f"{'stopped short: holding it' if held else 'closed all the way: missed'}")
+    if HELD_CHECK == "camera":
+        # The gripper reading alone hasn't been reliable, so the camera decides: the object either is
+        # still lying on the floor under the gripper, or it isn't.
+        held = not still_on_floor(robot, cls, seen, show)
+        print(f"  -> {'holding it' if held else 'missed'} (by camera)")
     return held
 
 def drop(robot, xy_base, top_z):
@@ -326,7 +353,7 @@ def grasp(robot, cls, xy_world, show=False):
             retreat(robot, drop=True)
             return False
         target = seen.world                    # where to hover if this attempt misses
-        result = pick(robot, seen)
+        result = pick(robot, cls, seen, show)
         if result is None:                     # too close to the base: re-park farther away
             retreat(robot, drop=True)
             return False
