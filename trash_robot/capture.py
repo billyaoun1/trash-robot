@@ -4,7 +4,8 @@
     python3 -m trash_robot.capture --gripper   # gripper D405 (also prints depth on click)
 
 Shows the image with detections of config.TARGETS boxed (class + confidence); in gripper mode
-also the box grasp.locate would use; in head mode the bin's rod boxed in blue. Click a pixel to
+also the box grasp.locate would use; in head mode the bin's markers outlined in blue with their
+ids (or the rod, if config.BIN_DETECTOR = "rod"). Click a pixel to
 print its RGB and HSV (hue 0-179, as in vision.COLOURS; and its depth on the gripper camera).
 Press s to save a frame to captures/, q to quit.
 Only needs the camera (not stretch_body), so it can run alongside anything that isn't using the D435i.
@@ -18,6 +19,7 @@ import cv2
 import numpy as np
 
 from trash_robot import vision
+from trash_robot.config import BIN_DETECTOR
 from trash_robot.real_robot import GripperCamera, HeadCamera
 
 OUT = Path(__file__).resolve().parent.parent / "captures"
@@ -55,7 +57,12 @@ def main():
                 cv2.rectangle(shown, (x0, y0), (x1, y1), (0, 0, 255) if best else (0, 255, 0), 2 if best else 1)
                 cv2.putText(shown, f"{d.cls} {d.conf:.2f}", (x0, max(y0 - 3, 10)),
                             cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0, 255, 0), 1)
-            if not args.gripper:   # the bin's rod: the same rectangles patrol uses
+            if not args.gripper and BIN_DETECTOR == "marker":   # the bin's markers, as patrol sees them
+                for m in vision.find_markers(img):
+                    cv2.polylines(shown, [np.int32(m.corners)], True, (255, 150, 0), 2)
+                    cv2.putText(shown, f"bin marker {m.id}", tuple(int(v) for v in m.corners.min(axis=0)),
+                                cv2.FONT_HERSHEY_SIMPLEX, 0.4, (255, 150, 0), 1)
+            elif not args.gripper:   # the old bin's rod: the same rectangles patrol uses
                 for rect in vision.find_rods(img):
                     box = np.int32(cv2.boxPoints(rect))
                     cv2.drawContours(shown, [box], -1, (255, 150, 0), 2)

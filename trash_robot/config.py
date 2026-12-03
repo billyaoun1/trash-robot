@@ -8,7 +8,17 @@ TRASH = ["bottle", "can", "orange", "block"]   # objects in the sim scene
 TARGETS = ["Glass", "Metal", "Paper", "Plastic", "Waste"]   # model classes to pick up (all of them)
 DETECT_CONF = 0.25               # minimum YOLO confidence
 OBJECT_RADIUS = 0.04             # m: floor contact (box bottom) -> object centre
-BIN = "bin"                      # found by colour (vision.COLOURS["bin"]) + head depth
+
+# The bin. "marker": ArUco markers taped to its sides (print them with `python3 -m trash_robot.markers`).
+# "rod": the old test bin, found by its rod's colour (vision.COLOURS["bin"]) + head depth.
+BIN_DETECTOR = "marker"
+BIN = "bin"                      # the rod's entry in vision.COLOURS (BIN_DETECTOR = "rod" only)
+BIN_MARKER_DICT = "DICT_4X4_50"  # not the 6x6 dictionary Stretch's own body markers use
+BIN_MARKER_IDS = (0, 1, 2, 3)    # one per side of the bin, in any order
+BIN_MARKER_SIZE = 0.16           # m: side of the printed black square. Measure the print!
+BIN_HALF_DEPTH = 0.20            # m: from a marker's face to the bin's centre (half the bin's width)
+BIN_RIM_ABOVE_MARKER = 0.025     # m: bin rim above the black square's top edge. 0.025 = the printed
+                                 # sheet taped with its top edge at the rim
 
 HEAD_TILT = -0.8                 # rad; camera sees the floor from ~0.25 m to ~6 m
 HEAD_PANS = (0.6, 0.0, -0.6)     # look right/centre/left: covers ~+-55 deg in front

@@ -10,7 +10,8 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
-from trash_robot.config import DETECT_CONF, MODEL_FILE, OBJECT_RADIUS, TARGETS
+from trash_robot.config import (BIN_HALF_DEPTH, BIN_MARKER_DICT, BIN_MARKER_IDS, BIN_MARKER_SIZE,
+                                BIN_RIM_ABOVE_MARKER, DETECT_CONF, MODEL_FILE, OBJECT_RADIUS, TARGETS)
 
 RAW_W, RAW_H, FOVY_DEG = 424, 240, 42   # head camera render size / vertical fov in the sim
 
@@ -144,6 +145,100 @@ def mask_points(mask: np.ndarray, depth: np.ndarray, cam: Intrinsics, T: np.ndar
     us, vs, z = us[ok], vs[ok], z[ok]
     pts = np.stack([(us - cam.cx) / cam.fx * z, (vs - cam.cy) / cam.fy * z, z, np.ones_like(z)])
     return (T @ pts)[:3].T
+
+
+# --- The bin's markers (ArUco) ---------------------------------------------------------------------
+
+@dataclass
+class Marker:
+    id: int
+    corners: np.ndarray     # 4x2 pixels: the marker's own top-left, top-right, bottom-right, bottom-left
+    area: float             # px^2: bigger = closer = more trustworthy
+
+
+MARKER_UPSCALE = 2          # detect on the image enlarged this much: the head image is only 424x240
+_detect_markers = None
+
+
+def _marker_detector():
+    """detect(gray) -> (corners, ids), for whichever cv2.aruco API this OpenCV build has."""
+    global _detect_markers
+    if _detect_markers is None:
+        if not hasattr(cv2, "aruco"):
+            raise RuntimeError("This OpenCV has no cv2.aruco: needs opencv >= 4.7 or opencv-contrib-python.")
+        a = cv2.aruco
+        new_api = hasattr(a, "ArucoDetector")                           # OpenCV >= 4.7
+        params = a.DetectorParameters() if new_api else a.DetectorParameters_create()
+        params.adaptiveThreshWinSizeMin = 3
+        params.minMarkerPerimeterRate = 0.02                            # small, far-away markers
+        params.cornerRefinementMethod = a.CORNER_REFINE_SUBPIX          # the pose needs good corners
+        if new_api:
+            detector = a.ArucoDetector(a.getPredefinedDictionary(getattr(a, BIN_MARKER_DICT)), params)
+            _detect_markers = lambda grey: detector.detectMarkers(grey)[:2]
+        else:
+            dictionary = a.Dictionary_get(getattr(a, BIN_MARKER_DICT))
+            _detect_markers = lambda grey: a.detectMarkers(grey, dictionary, parameters=params)[:2]
+    return _detect_markers
+
+
+def find_markers(bgr: np.ndarray, ids=BIN_MARKER_IDS) -> list[Marker]:
+    """The bin's ArUco markers in an image (any orientation: works on the sideways raw head image)."""
+    grey = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY) if bgr.ndim == 3 else bgr
+    if MARKER_UPSCALE != 1:
+        grey = cv2.resize(grey, None, fx=MARKER_UPSCALE, fy=MARKER_UPSCALE, interpolation=cv2.INTER_CUBIC)
+    corners, found = _marker_detector()(grey)
+    out = []
+    for c, i in zip(corners, [] if found is None else found.ravel()):
+        if int(i) in ids:
+            c = (c.reshape(4, 2) + 0.5) / MARKER_UPSCALE - 0.5           # back to original pixel centres
+            out.append(Marker(int(i), c, float(cv2.contourArea(c.astype(np.float32)))))
+    return out
+
+
+def marker_pose(m: Marker, size: float, cam: Intrinsics, T: np.ndarray):
+    """(centre xyz, outward unit normal xyz, corners 4x3), in T's frame, of a marker of known size.
+
+    T is the camera's optical-frame pose, m.corners are in the pixels `cam` describes. A small flat
+    square fits two different tilts almost equally well; the marker is taped to an upright side, so
+    of the two we take the one that stands more upright (normal closest to horizontal).
+    """
+    h = size / 2
+    square = np.array([[-h, h, 0], [h, h, 0], [h, -h, 0], [-h, -h, 0]], np.float32)   # marker frame: x right, y up, z out
+    K = np.array([[cam.fx, 0, cam.cx], [0, cam.fy, cam.cy], [0, 0, 1]], np.float64)
+    _, rvecs, tvecs, _ = cv2.solvePnPGeneric(square, m.corners.astype(np.float32), K, None,
+                                             flags=cv2.SOLVEPNP_IPPE_SQUARE)
+    best = None
+    for rvec, tvec in zip(rvecs, tvecs):
+        T_cam_marker = np.eye(4)
+        T_cam_marker[:3, :3], T_cam_marker[:3, 3] = cv2.Rodrigues(rvec)[0], np.ravel(tvec)
+        T_marker = T @ T_cam_marker
+        if best is None or abs(T_marker[2, 2]) < abs(best[2, 2]):        # [2, 2] = the normal's z
+            best = T_marker
+    corners = (best @ np.c_[square, np.ones(4)].T)[:3].T
+    return best[:3, 3], best[:3, 2], corners
+
+
+def find_bin_markers(raw: np.ndarray, cam: Intrinsics, T_world_cam: np.ndarray, verbose=False):
+    """The bin from its markers in one raw head frame: (centre xy, rim height, weight) or None.
+
+    Each marker sits on a side of the bin, so the centre is BIN_HALF_DEPTH behind its face. Several
+    markers in view (a corner-on look) are averaged, weighted by their size in the image.
+    """
+    xys, tops, weights = [], [], []
+    for m in find_markers(raw):
+        centre, normal, corners = marker_pose(m, BIN_MARKER_SIZE, cam, T_world_cam)
+        flat = float(np.linalg.norm(normal[:2]))
+        if verbose:
+            print(f"    marker {m.id}: {m.area:.0f} px^2, centre ({centre[0]:+.2f}, {centre[1]:+.2f}, {centre[2]:.2f}), "
+                  f"normal {np.degrees(np.arcsin(np.clip(abs(normal[2]), 0, 1))):.0f} deg off upright")
+        if flat < 0.7:                           # more than ~45 deg off upright: a bad fit, not our bin
+            continue
+        xys.append(centre[:2] - normal[:2] / flat * BIN_HALF_DEPTH)
+        tops.append(np.sort(corners[:, 2])[-2:].mean() + BIN_RIM_ABOVE_MARKER)
+        weights.append(m.area)
+    if not xys:
+        return None
+    return np.average(xys, axis=0, weights=weights), float(np.average(tops, weights=weights)), float(sum(weights))
 
 
 def floor_position(box: tuple, T_world_cam: np.ndarray,

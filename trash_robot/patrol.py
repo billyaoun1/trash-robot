@@ -7,8 +7,8 @@
 
 One cycle:
   1. Scan: spin on the spot in SCAN_STEP_DEG steps; at each heading tilt the head far then near and
-     look. Collects trash (config.TARGETS, placed on the floor as before) and the bin (a long thin
-     rectangle of the rod's colour; head depth gives its position and height).
+     look. Collects trash (config.TARGETS, placed on the floor as before) and the bin (the ArUco
+     markers on its sides give its centre and rim height; see config.BIN_DETECTOR).
   2. Pick the trash farthest from the bin (closest to the robot if the bin isn't known yet).
      Trash within BIN_EXCLUDE of the bin is ignored: that's what was just dropped.
   3. Drive over, park with it on the arm side, grasp (approach.py / grasp.py, unchanged).
@@ -26,8 +26,8 @@ import numpy as np
 
 from trash_robot import vision
 from trash_robot.approach import go_to, park_beside
-from trash_robot.config import (BACKOFF, BIN, BIN_EXCLUDE, BIN_SIDE_DIST, HEAD_TILT, MAX_RANGE, SCAN_STEP_DEG,
-                                SCAN_TILTS)
+from trash_robot.config import (BACKOFF, BIN, BIN_DETECTOR, BIN_EXCLUDE, BIN_SIDE_DIST, HEAD_TILT, MAX_RANGE,
+                                SCAN_STEP_DEG, SCAN_TILTS)
 from trash_robot.grasp import drop, grasp, ready_pose
 
 
@@ -35,7 +35,7 @@ from trash_robot.grasp import drop, grasp, ready_pose
 class Bin:
     xy: np.ndarray      # odometry frame (m)
     top_z: float        # height of the rod's top (m)
-    n: int              # 3D points behind the estimate
+    n: int              # weight: marker pixels (or, for the rod, 3D points) behind the estimate
 
 
 @dataclass
@@ -48,8 +48,12 @@ class Trash:
 # --- seeing ----------------------------------------------------------------------------------------
 
 def find_bin(raw, depth, cam, T_world_cam, verbose=False):
-    """The bin in one head frame, or None: the longest rod rectangle (vision.find_rods), placed in
-    3D from the head depth of its pixels. The rod is centred on the bucket, so that's where to drop."""
+    """The bin in one head frame, or None. BIN_DETECTOR = "marker": from the ArUco markers taped to
+    its sides (no depth needed). "rod": the longest rod rectangle (vision.find_rods), placed in 3D
+    from the head depth of its pixels; the rod is centred on the bucket, so that's where to drop."""
+    if BIN_DETECTOR == "marker":
+        found = vision.find_bin_markers(raw, cam, T_world_cam, verbose)
+        return None if found is None else Bin(found[0], found[1], int(found[2]))
     for rect in vision.find_rods(raw):
         pix = vision.rect_mask(raw.shape, rect) & vision.colour_mask(raw, BIN, despeckle=False)
         P = vision.mask_points(pix, depth, cam, T_world_cam, near=0.3, far=MAX_RANGE)
@@ -194,7 +198,7 @@ def patrol(robot, show, cycles=None):
             print("Looking for the bin...")
             _, bin_ = scan(robot, show)
         if bin_ is None:
-            print("Can't find the bin (check vision.COLOURS['bin'] with capture.py). Stopping, still holding it.")
+            print("Can't find the bin (check what capture.py sees of it). Stopping, still holding it.")
             return
         bin_ = deliver(robot, show, bin_)
         done += 1
