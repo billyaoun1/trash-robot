@@ -36,6 +36,8 @@ GRIPPER_CLOSED_TOL = 5           # gripper within this of GRIPPER_CLOSE after cl
 HELD_CHECK = "camera"            # after closing and lifting, how to tell if the object is in the gripper.
                                  # "camera": look down with the gripper camera; if the object is still lying
                                  # where it was, it was missed. "gripper": by how far the gripper closed.
+GRASP_ATTEMPTS = 3               # give up on an object after missing it this many times in a row, so one
+                                 # stubborn item can't hold up the patrol (it skips a spot after two give-ups)
 GRASP_BELOW_TOP = 0.02           # m: grasp centre this far below the object's top surface
 GRASP_MIN_Z = 0.015              # m: never put the grasp centre lower than this
 CENTRE_FRAC = 0.15               # aligned when the grasp centre is within this fraction of the box's

@@ -22,7 +22,7 @@ Steps:
      is still lying where it was, it was missed. "gripper": if the gripper closed all the way, it has
      nothing; if it stopped short, it has the object.
   6. Missed? Start over from step 1 (same sequence as the first attempt), hovering over where the gripper
-     camera last saw the object. If the gripper camera loses the object,
+     camera last saw the object, up to config.GRASP_ATTEMPTS times in all. If the gripper camera loses the object,
      stow the arm and let the caller re-park with the head camera (approach.py does, until it's held).
 """
 import time
@@ -33,8 +33,9 @@ import cv2
 import numpy as np
 
 from trash_robot import vision
-from trash_robot.config import (CENTRE_FRAC, DROP_CLEARANCE, GRIPPER_MAX_BOX_FRAC, GRASP_BELOW_TOP, GRASP_MIN_Z,
-                                GRIPPER_CLOSE, GRIPPER_CLOSED_TOL, GRIPPER_OPEN, HELD_CHECK, MAX_LIFT, PREGRASP_LIFT)
+from trash_robot.config import (CENTRE_FRAC, DROP_CLEARANCE, GRASP_ATTEMPTS, GRIPPER_MAX_BOX_FRAC, GRASP_BELOW_TOP,
+                                GRASP_MIN_Z, GRIPPER_CLOSE, GRIPPER_CLOSED_TOL, GRIPPER_OPEN, HELD_CHECK, MAX_LIFT,
+                                PREGRASP_LIFT)
 
 GRASP_CENTER = "link_grasp_center"
 FINGERS = ("link_gripper_fingertip_left", "link_gripper_fingertip_right")
@@ -334,10 +335,10 @@ def grasp(robot, cls, xy_world, show=False):
 
     Every attempt runs the same sequence: pre-grasp hover (lift, arm in, wrist square, open, reach over),
     gripper-camera alignment, descend and close. The first attempt hovers over the head camera's estimate;
-    retries hover over where the gripper camera last saw the object. It keeps trying for as long as the
-    gripper camera can still see the object. Returns False (arm stowed) when it
-    can't see it any more, or when the object is too close to the base to reach with the arm out,
-    so the caller can re-park with the head camera. show: live gripper-camera window of the alignment."""
+    retries hover over where the gripper camera last saw the object. It tries up to GRASP_ATTEMPTS times
+    while the gripper camera can still see the object. Returns False (arm stowed) when it has missed that
+    many times, can't see it any more, or the object is too close to the base to reach with the arm out,
+    so the caller can re-park with the head camera or move on. show: live gripper-camera window of the alignment."""
     if not robot.homed():
         raise RuntimeError("Home the robot first (stretch_robot_home.py): the arm needs it.")
     target = np.asarray(xy_world, float)[:2]   # world frame, so it stays valid when the base moves
@@ -360,4 +361,8 @@ def grasp(robot, cls, xy_world, show=False):
         if result:
             retreat(robot)                     # arm back in before anything drives (patrol heads for the bin)
             return True
+        if attempt >= GRASP_ATTEMPTS:
+            print(f"Missed {attempt} times; giving up on this one for now.")
+            retreat(robot, drop=True)
+            return False
         # Missed: loop back to the pre-grasp hover and redo everything, exactly like the first attempt.

@@ -31,3 +31,28 @@ TARGET = seen((1.00, 0.50), 0.066)       # a can lying where the robot went to g
 def test_still_on_floor(monkeypatch, after, on_floor):
     monkeypatch.setattr(grasp, "locate", lambda *a, **k: after)
     assert grasp.still_on_floor(FakeRobot(), "Metal", TARGET) == on_floor
+
+
+class HomedRobot(FakeRobot):
+    def homed(self):
+        return True
+
+    def to_base(self, xy):
+        return np.asarray(xy)
+
+
+@pytest.mark.parametrize("picks, held, attempts", [
+    ([True], True, 1),                               # got it first time
+    ([False, True], True, 2),                        # missed once, then got it
+    ([False] * 10, False, grasp.GRASP_ATTEMPTS),     # keeps missing: gives up, doesn't loop forever
+])
+def test_grasp_gives_up_after_enough_misses(monkeypatch, picks, held, attempts):
+    calls = {"pregrasp": 0, "retreat": []}
+    results = iter(picks)
+    monkeypatch.setattr(grasp, "pregrasp", lambda robot, xy: calls.__setitem__("pregrasp", calls["pregrasp"] + 1))
+    monkeypatch.setattr(grasp, "align", lambda robot, cls, show=False: TARGET)
+    monkeypatch.setattr(grasp, "pick", lambda robot, cls, seen, show=False: next(results))
+    monkeypatch.setattr(grasp, "retreat", lambda robot, drop=False: calls["retreat"].append(drop))
+    assert grasp.grasp(HomedRobot(), "Metal", (1.0, 0.5)) == held
+    assert calls["pregrasp"] == attempts
+    assert calls["retreat"] == [not held]            # arm stowed either way; gripper opened only on giving up
