@@ -27,3 +27,15 @@ def test_no_bin_when_looking_away(scene):
     raw, T = raw_view(scene, -1.0, -0.5)
     assert vision.find_markers(raw) == []
     assert vision.find_bin_markers(raw, vision.SIM_CAMERA, T) is None
+
+
+def test_a_detection_on_a_marker_is_not_trash(scene):
+    """The YOLO model boxes the marker sheets as Paper/Plastic; those detections must be dropped."""
+    img, T, _ = scene.look(BIN_PAN, -0.5)
+    markers = vision.find_markers(img)                       # upright image, as patrol.look_all uses
+    assert markers
+    cx, cy = markers[0].corners.mean(axis=0)
+    on_bin = vision.Detection("Paper", (cx - 20, cy - 20, cx + 20, cy + 20), np.array([0.5, 1.4]), 0.75)
+    elsewhere = vision.Detection("Metal", (5.0, 5.0, 25.0, 25.0), np.array([1.4, -0.5]), 0.6)
+    assert vision.not_on_markers([on_bin, elsewhere], markers) == [elsewhere]
+    assert vision.not_on_markers([on_bin, elsewhere], []) == [on_bin, elsewhere]

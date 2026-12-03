@@ -201,6 +201,16 @@ def find_markers(bgr: np.ndarray, ids=BIN_MARKER_IDS) -> list[Marker]:
     return out
 
 
+def not_on_markers(dets: list, markers: list[Marker], pad: float = 4.0) -> list:
+    """Trash detections, minus any whose box covers the middle of one of the bin's markers. The YOLO
+    model likes to call the marker sheets (and the bin behind them) Paper or Plastic; without this
+    the robot would try to pick up the bin. dets and markers must come from the same image."""
+    centres = [m.corners.mean(axis=0) for m in markers]
+    return [d for d in dets
+            if not any(d.box[0] - pad <= c[0] <= d.box[2] + pad and d.box[1] - pad <= c[1] <= d.box[3] + pad
+                       for c in centres)]
+
+
 def marker_pose(m: Marker, size: float, cam: Intrinsics, T: np.ndarray):
     """(centre xyz, outward unit normal xyz, corners 4x3), in T's frame, of a marker of known size.
 

@@ -72,6 +72,8 @@ def look_all(robot, show, verbose=False):
     raw, depth, T = robot.snapshot_rgbd()
     upright = cv2.rotate(raw, cv2.ROTATE_90_CLOCKWISE)
     dets = vision.detect(upright, T, robot.camera)
+    if BIN_DETECTOR == "marker":                # the model boxes the bin's marker sheets as trash
+        dets = vision.not_on_markers(dets, vision.find_markers(upright))
     b = find_bin(raw, depth, robot.camera, T, verbose)
     if show:
         img = vision.draw(upright, dets)
