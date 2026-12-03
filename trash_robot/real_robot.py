@@ -61,8 +61,18 @@ class LinkFK:
     """Forward kinematics from base_link to one link, parsed straight from the URDF (no deps)."""
 
     def __init__(self, urdf_path, link):
-        joints = {j.find("child").get("link"): j for j in ET.parse(urdf_path).getroot().findall("joint")}
+        root = ET.parse(urdf_path).getroot()
+        joints = {j.find("child").get("link"): j for j in root.findall("joint")}
         chain, l = [], link
+        if l not in joints and l.endswith("_color_optical_frame"):
+            # Calibrated URDFs are built with use_nominal_extrinsics=false, which drops the RealSense optical
+            # frames (the ROS camera node normally publishes them). Add the fixed step from the xacro back in.
+            cam_link = l[:-len("_color_optical_frame")] + "_link"
+            if cam_link in joints:
+                T = np.eye(4)
+                T[:3, :3] = _rot_rpy(-math.pi / 2, 0.0, -math.pi / 2)
+                chain.append((l + "_nominal", "fixed", T, [1.0, 0.0, 0.0]))
+                l = cam_link
         while l in joints:
             j = joints[l]
             o = j.find("origin")
@@ -75,7 +85,9 @@ class LinkFK:
             chain.append((j.get("name"), j.get("type"), T, axis))
             l = j.find("parent").get("link")
         if l != "base_link":
-            raise ValueError(f"{link} doesn't connect to base_link in {urdf_path}")
+            cams = sorted(n.get("name") for n in root.findall("link") if "camera" in n.get("name", ""))
+            raise ValueError(f"{link} doesn't connect to base_link in {urdf_path} (chain stops at {l}). "
+                             f"Camera links in this URDF: {cams}")
         self.chain = chain[::-1]
 
     def transform(self, q):
