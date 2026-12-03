@@ -2,10 +2,13 @@
 from pathlib import Path
 
 SCENE_FILE = Path(__file__).resolve().parent.parent / "scenes" / "trash_scene.xml"
+MODEL_FILE = Path(__file__).resolve().parent.parent / "waste_detection_model.pt"   # YOLO waste detector
 
 TRASH = ["bottle", "can", "orange", "block"]   # objects in the sim scene
-TARGETS = ["pencil_case"]                       # what detection looks for right now
-BIN = "bin"                                     # found by colour (vision.COLOURS["bin"]) + head depth
+TARGETS = ["Glass", "Metal", "Paper", "Plastic", "Waste"]   # model classes to pick up (all of them)
+DETECT_CONF = 0.25               # minimum YOLO confidence
+OBJECT_RADIUS = 0.04             # m: floor contact (box bottom) -> object centre
+BIN = "bin"                      # found by colour (vision.COLOURS["bin"]) + head depth
 
 HEAD_TILT = -0.8                 # rad; camera sees the floor from ~0.25 m to ~6 m
 HEAD_PANS = (0.6, 0.0, -0.6)     # look right/centre/left: covers ~+-55 deg in front

@@ -13,7 +13,7 @@ Which camera when:
 Steps:
   1. Pre-grasp: lift up, unfold the wrist, point the gripper straight down, open it, extend the arm
      so the grasp centre is above the head camera's estimate (gripper camera ~0.45 m above the floor).
-  2. Look down with the gripper camera: fit the object's 3D points (centre, top height, long axis).
+  2. Look down with the gripper camera (YOLO box + depth, floor points dropped): fit the object's 3D points (centre, top height, long axis).
      Correct the arm extension and drive the base along x by the error. Repeat until within 1 cm.
   3. Roll the wrist so the fingers close across the object's short side; check once more.
   4. Lower the lift until the grasp centre is just below the top surface, close, lift back up.
@@ -33,6 +33,7 @@ GRASP_CENTER = "link_grasp_center"
 FINGERS = ("link_gripper_fingertip_left", "link_gripper_fingertip_right")
 ARM_MAX = 0.52              # m: telescoping arm extension limit
 PITCH_DOWN = -1.57          # rad: gripper pointing straight down
+ABOVE_FLOOR = 0.008         # m: depth points lower than this are floor, not the object
 MAX_BASE_FIX = 0.15         # m: don't correct the base by more than this with the arm out
 DEBUG_DIR = Path(__file__).resolve().parent.parent / "captures"
 
@@ -46,19 +47,19 @@ class Seen:
 
 
 def locate(robot, cls, save_debug=True) -> Seen | None:
-    """Find `cls` in the gripper camera and place it in 3D (base frame) using depth."""
+    """Find the trash (preferring class `cls`) in the gripper camera and place it in 3D (base frame) using depth."""
     img, depth, T = robot.gripper_snapshot()
-    obj = vision.object_mask(img, cls)          # patches merged, holes filled
+    obj = vision.object_mask(img, cls)          # box of the best YOLO detection
     if save_debug:
         DEBUG_DIR.mkdir(exist_ok=True)
         stamp = time.strftime("%Y%m%d_%H%M%S")
         cv2.imwrite(str(DEBUG_DIR / f"gripper_{stamp}.png"), img)
-        cv2.imwrite(str(DEBUG_DIR / f"gripper_{stamp}_mask.png"), vision.colour_mask(img, cls))
         if obj is not None:
             cv2.imwrite(str(DEBUG_DIR / f"gripper_{stamp}_object.png"), obj)
     if obj is None:
         return None
     P = vision.mask_points(obj, depth, robot.gcam.intrinsics, T, near=0.07, far=1.0)  # D405 range, base frame
+    P = P[P[:, 2] > ABOVE_FLOOR]                              # the box includes floor: drop it
     if len(P) < 50:
         return None
     top_z = float(np.percentile(P[:, 2], 90))
@@ -143,7 +144,7 @@ def grasp(robot, cls, xy_world):
             break
         reach_over(robot, seen.centre)
     if seen is None:
-        print("Gripper camera can't see it. Check captures/gripper_*_mask.png and the HSV range.")
+        print("Gripper camera can't see it. Check captures/gripper_*.png.")
         retreat(robot)
         return False
 

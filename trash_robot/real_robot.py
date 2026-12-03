@@ -143,8 +143,8 @@ class RealSenseCamera:
 
 
 def HeadCamera():
-    """Head D435i colour (+ aligned depth, for the bin) at the sim's resolution, so blob size
-    thresholds still fit."""
+    """Head D435i colour (+ aligned depth, for the bin) at the sim's resolution, so the sim
+    intrinsics and pipeline match."""
     return RealSenseCamera("D435", vision.RAW_W, vision.RAW_H, depth=True, upright=True)
 
 
