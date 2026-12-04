@@ -17,7 +17,9 @@ BIN = "bin"                      # the rod's entry in vision.COLOURS (BIN_DETECT
 BIN_MARKER_DICT = "DICT_4X4_50"  # not the 6x6 dictionary Stretch's own body markers use
 BIN_MARKER_IDS = (0, 1, 2, 3)    # one per side of the bin, in any order
 BIN_MARKER_SIZE = 0.16           # m: side of the printed black square. Measure the print!
-BIN_HALF_DEPTH = 0.20            # m: from a marker's face to the bin's centre (half the bin's width)
+BIN_HALF_DEPTH = 0.30            # m: from a marker's face to the bin's centre (half the bin's width).
+                                 # 0.30 = the 60 cm bin used on the robot on Dec 4. Measure the demo bin!
+SIM_BIN_HALF_DEPTH = 0.20        # m: the same for the bin in the sim scene
 BIN_RIM_ABOVE_MARKER = 0.025     # m: bin rim above the black square's top edge. 0.025 = the printed
                                  # sheet taped with its top edge at the rim
 
@@ -48,12 +50,13 @@ GRIPPER_MAX_BOX_FRAC = 0.25      # gripper-camera alignment (hovering, before de
 MAX_LIFT = 1.05                  # m: lift's top, with a little margin
 
 # Bin + patrol (real robot).
-BIN_SIDE_DIST = 0.50             # m: park with the bin this far to the right (room for its rim)
+BIN_SIDE_DIST = 0.65             # m: park with the bin's centre this far to the right: BIN_HALF_DEPTH, half
+                                 # the base (0.17), and some room to spare
 DROP_CLEARANCE = 0.25            # m: grasp centre this far above the bin's top, hand still pointing down, before it
                                  # is raised level (DROP_PITCH) and reaches over
 DROP_PITCH = 0.0                 # rad: wrist pitch for reaching over the bin. 0 = hand level. Pointing down
                                  # (-1.57) the fingers and the item hang below the arm and caught the rim (Dec 4)
-BIN_EXCLUDE = 0.45               # m: ignore trash this close to the bin (it's what we just dropped)
+BIN_EXCLUDE = 0.55               # m: ignore trash this close to the bin's centre (it's what we just dropped)
 BACKOFF = 0.7                    # m: back away from the bin this far before scanning
 SCAN_STEP_DEG = 40               # spin this much between looks (head camera sees ~42 deg across)
 SCAN_TILTS = (-0.5, -1.0)        # rad: look far, then near, at every heading
@@ -65,5 +68,5 @@ PICK_ORDER = "nearest"           # "nearest": the trash closest to the robot fir
 SCAN_EARLY_STOP = True           # once the bin is known, end a scan at the first heading that shows trash
                                  # seen MIN_LOOKS times, and go for it, instead of finishing the spin
 AVOID_TRASH = 0.30               # m: when driving, keep the base's centre this far from other trash
-AVOID_BIN = 0.60                 # m: ... and this far from the bin's centre (on the way to trash)
+AVOID_BIN = 0.75                 # m: ... and this far from the bin's centre (on the way to trash)
 AVOID_MARGIN = 0.10              # m: a detour's waypoint is this much farther out than that

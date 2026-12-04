@@ -1,10 +1,19 @@
 import cv2
 import numpy as np
 
+import pytest
+
 from trash_robot import vision
+from trash_robot.config import SIM_BIN_HALF_DEPTH
 
 BIN_PAN = 1.27          # head pan that faces the bin from the start pose
 RIM = 0.40              # m: the sim bin's height
+
+
+@pytest.fixture(autouse=True)
+def sim_bin_size(monkeypatch):
+    """config.BIN_HALF_DEPTH is the real bin's; the sim scene's bin is smaller."""
+    monkeypatch.setattr(vision, "BIN_HALF_DEPTH", SIM_BIN_HALF_DEPTH)
 
 
 def raw_view(scene, pan, tilt):

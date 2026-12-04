@@ -22,7 +22,7 @@ import cv2
 import numpy as np
 
 from trash_robot import patrol, vision
-from trash_robot.config import ARM_X, BIN_SIDE_DIST, MODEL_FILE, SCENE_FILE, SIDE_DIST, TRASH
+from trash_robot.config import ARM_X, BIN_SIDE_DIST, MODEL_FILE, SCENE_FILE, SIDE_DIST, SIM_BIN_HALF_DEPTH, TRASH
 
 ARM_REACH = (0.25, 0.80)        # m to the robot's right that the grasp centre can cover (roughly)
 ALIGN_TOL = 0.05                # m: how far off the arm's line still counts as reachable
@@ -135,6 +135,7 @@ def main():
         print("[sim] Loading the YOLO model...")
         vision.detect_trash(np.zeros((vision.RAW_W, vision.RAW_H, 3), np.uint8))
 
+    vision.BIN_HALF_DEPTH = patrol.BIN_HALF_DEPTH = SIM_BIN_HALF_DEPTH      # the sim bin, not the real one
     from trash_robot.robot import Robot
     robot = Robot(headless=not args.viewer)
     hand = Pretend(robot)

@@ -15,7 +15,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from trash_robot.config import BIN_HALF_DEPTH, BIN_MARKER_DICT, BIN_MARKER_IDS, BIN_MARKER_SIZE, BIN_RIM_ABOVE_MARKER
+from trash_robot.config import (BIN_MARKER_DICT, BIN_MARKER_IDS, BIN_MARKER_SIZE, BIN_RIM_ABOVE_MARKER,
+                                SIM_BIN_HALF_DEPTH)
 
 OUT = Path(__file__).resolve().parent.parent / "markers"
 DPI = 300
@@ -56,7 +57,7 @@ def scene_xml(wall=0.205) -> str:
     """<geom>s that put the same sheets on the four sides of the sim bin (a box whose outer faces are
     `wall` from its centre): white sheet, black square, white cells, each 1 mm in front of the last."""
     cell = BIN_MARKER_SIZE / 6
-    rim = 2 * BIN_HALF_DEPTH                             # the sim bin is as tall as it is wide
+    rim = 2 * SIM_BIN_HALF_DEPTH                         # the sim bin is as tall as it is wide
     zc = rim - BIN_RIM_ABOVE_MARKER - BIN_MARKER_SIZE / 2
     out = []
 
