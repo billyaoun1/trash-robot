@@ -17,8 +17,8 @@ BIN = "bin"                      # the rod's entry in vision.COLOURS (BIN_DETECT
 BIN_MARKER_DICT = "DICT_4X4_50"  # not the 6x6 dictionary Stretch's own body markers use
 BIN_MARKER_IDS = (0, 1, 2, 3)    # one per side of the bin, in any order
 BIN_MARKER_SIZE = 0.16           # m: side of the printed black square. Measure the print!
-BIN_HALF_DEPTH = 0.30            # m: from a marker's face to the bin's centre (half the bin's width).
-                                 # 0.30 = the 60 cm bin used on the robot on Dec 4. Measure the demo bin!
+BIN_HALF_DEPTH = 0.25            # m: from a marker's face to the bin's centre (half the bin's width).
+                                 # On the robot (Dec 4): 0.20 lined up, 0.30 reached too far. Measure the demo bin!
 SIM_BIN_HALF_DEPTH = 0.20        # m: the same for the bin in the sim scene
 BIN_RIM_ABOVE_MARKER = 0.025     # m: bin rim above the black square's top edge. 0.025 = the printed
                                  # sheet taped with its top edge at the rim
