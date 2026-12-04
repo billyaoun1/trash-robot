@@ -56,3 +56,31 @@ def test_grasp_gives_up_after_enough_misses(monkeypatch, picks, held, attempts):
     assert grasp.grasp(HomedRobot(), "Metal", (1.0, 0.5)) == held
     assert calls["pregrasp"] == attempts
     assert calls["retreat"] == [not held]            # arm stowed either way; gripper opened only on giving up
+
+
+def test_with_the_check_off_a_closed_gripper_counts_as_holding(monkeypatch):
+    """HELD_CHECK = "none": pick() never looks, and never reports a miss, whatever the gripper reads."""
+    class Arm:
+        status = {"pos": 0.30}
+
+    class R:
+        arm = Arm()
+
+    class Closing(FakeRobot):
+        r = R()
+
+        def lift_pos(self):
+            return 0.5
+
+        def lift_to(self, z):
+            pass
+
+        def gripper(self, pos):
+            pass
+
+        def gripper_pos(self):
+            return -96                      # all but fully closed: the gripper reading says "missed"
+
+    monkeypatch.setattr(grasp, "HELD_CHECK", "none")
+    monkeypatch.setattr(grasp, "still_on_floor", lambda *a, **k: pytest.fail("looked anyway"))
+    assert grasp.pick(Closing(), "Paper", TARGET) is True

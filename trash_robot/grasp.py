@@ -18,7 +18,7 @@ Steps:
      projects near the middle of the YOLO box (within CENTRE_FRAC of its width/height).
   3. Roll the wrist so the fingers close across the object's short side; check once more.
   4. Lower the lift until the grasp centre is just below the top surface, close, lift back up.
-  5. Check it's held (config.HELD_CHECK). "camera": look down again with the gripper camera; if the object
+  5. Check it's held (config.HELD_CHECK). "none": no check, it counts as held. "camera": look down again with the gripper camera; if the object
      is still lying where it was, it was missed. "gripper": if the gripper closed all the way, it has
      nothing; if it stopped short, it has the object.
   6. Missed? Start over from step 1 (same sequence as the first attempt), hovering over where the gripper
@@ -308,7 +308,12 @@ def pick(robot, cls, seen, show=False):
     held = pos > GRIPPER_CLOSE + GRIPPER_CLOSED_TOL
     print(f"  gripper at {pos:.0f} (fully closed is {GRIPPER_CLOSE}): "
           f"{'stopped short: holding it' if held else 'closed all the way: missed'}")
-    if HELD_CHECK == "camera":
+    if HELD_CHECK == "none":
+        # Neither check has been reliable enough to act on: a wrong "missed" makes the robot open its hand
+        # and drop what it holds. Carry on as if it's held; after a real miss the next scan finds it again.
+        held = True
+        print("  -> taking it as held (HELD_CHECK is off)")
+    elif HELD_CHECK == "camera":
         # The gripper reading alone hasn't been reliable, so the camera decides: the object either is
         # still lying on the floor under the gripper, or it isn't.
         held = not still_on_floor(robot, cls, seen, show)

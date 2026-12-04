@@ -36,7 +36,9 @@ GRIPPER_OPEN = 50
 GRIPPER_CLOSE = -100             # current-limited, so it stops on the object
 GRIPPER_CLOSED_TOL = 5           # gripper within this of GRIPPER_CLOSE after closing = closed all the way
                                  # (nothing in it); stopped wider than that = holding something
-HELD_CHECK = "camera"            # after closing and lifting, how to tell if the object is in the gripper.
+HELD_CHECK = "none"              # after closing and lifting, how to tell if the object is in the gripper.
+                                 # "none": don't check, carry on as if it's held. On the robot (Dec 4) the camera
+                                 # check called one good grasp a miss, and the robot dropped what it was holding.
                                  # "camera": look down with the gripper camera; if the object is still lying
                                  # where it was, it was missed. "gripper": by how far the gripper closed.
 GRASP_ATTEMPTS = 3               # give up on an object after missing it this many times in a row, so one
