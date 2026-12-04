@@ -33,7 +33,7 @@ import cv2
 import numpy as np
 
 from trash_robot import vision
-from trash_robot.config import (CENTRE_FRAC, DROP_CLEARANCE, GRASP_ATTEMPTS, GRIPPER_MAX_BOX_FRAC, GRASP_BELOW_TOP,
+from trash_robot.config import (CENTRE_FRAC, DROP_CLEARANCE, DROP_PITCH, GRASP_ATTEMPTS, GRIPPER_MAX_BOX_FRAC, GRASP_BELOW_TOP,
                                 GRASP_MIN_Z, GRIPPER_CLOSE, GRIPPER_CLOSED_TOL, GRIPPER_OPEN, HELD_CHECK, MAX_LIFT,
                                 PREGRASP_LIFT)
 
@@ -314,18 +314,22 @@ def pick(robot, cls, seen, show=False):
     return held
 
 def drop(robot, xy_base, top_z):
-    """Hold the gripper DROP_CLEARANCE above a bin whose top is at top_z (base-frame xy), let go."""
+    """Let go over a bin whose top is at top_z (base-frame xy). Lift until the down-pointing hand is
+    DROP_CLEARANCE above the top, raise the hand level (so nothing hangs below the arm), reach over,
+    open; then back the same way."""
     z_goal = top_z + DROP_CLEARANCE
     gc_z = robot.T_base(GRASP_CENTER)[2, 3]
     lift = robot.lift_pos() + (z_goal - gc_z)
     if lift > MAX_LIFT:
         print(f"  bin too tall for the lift (needs {lift:.2f} m); dropping from {MAX_LIFT} m")
-    robot.lift_to(min(lift, MAX_LIFT))         # up before reaching out, so the arm clears the rim
-    reach_over(robot, xy_base)
+    robot.lift_to(min(lift, MAX_LIFT))         # up before anything swings or reaches out towards the bin
+    robot.wrist(wrist_pitch=DROP_PITCH)        # hand level: the fingers and the item no longer hang below the arm
+    reach_over(robot, xy_base)                 # works from where the grasp centre is now, so it allows for the pitch
     print(f"  dropping from {robot.T_base(GRASP_CENTER)[2, 3]:.2f} m (bin top {top_z:.2f} m)")
     robot.gripper(GRIPPER_OPEN)
     time.sleep(1.0)
     robot.arm_to(0.0)
+    robot.wrist(wrist_pitch=PITCH_DOWN, wrist_roll=0.0)    # hand down again while still up high, clear of the rim
     robot.lift_to(PREGRASP_LIFT)
 
 
