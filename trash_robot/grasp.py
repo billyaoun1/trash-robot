@@ -243,27 +243,36 @@ def retreat(robot, drop=False):
 
 def align(robot, cls, show=False):
     """Close the loop with the gripper camera: move until the grasp centre is over the object.
-    Returns what it saw last, or None if the gripper camera can't see it."""
-    seen = None
+    Returns what it saw last, or None if the gripper camera can't see it: either from the start, or no
+    longer after the arm moved over where it was seen. In that second case the first look was of
+    something else, or of something that isn't there; descending on it closes the gripper on nothing
+    (both failed grasps in the four-item run on the robot, Dec 4)."""
+    lost = "  gripper cam: lost it after moving over where it was; not descending blind"
+    seen, moved = None, False                  # moved: the arm has moved since the last sighting
     for i in range(4):
         s = locate(robot, cls, show=show, note=f"align step {i + 1}")
         if s is None:
-            break
-        seen = s
+            if seen is not None:
+                print(lost)
+            return None
+        seen, moved = s, False
         e = error(robot, seen)
         print(f"  gripper cam: top at {seen.top_z:.3f} m, off by ({e[0]:+.3f}, {e[1]:+.3f}) m, "
               f"{'centred' if seen.centred else 'not centred'} in the box")
         if seen.centred:                       # blue X near the middle of the green box
             break
         reach_over(robot, seen.centre)
-    if seen is None:
-        return None
+        moved = True
 
     roll = best_roll(robot, seen.axis)
     print(f"  wrist roll {roll:+.2f} rad")
     robot.wrist(wrist_roll=roll)
     s = locate(robot, cls, show=show, note=f"after roll {roll:+.2f} rad")  # camera orbits with the roll
-    if s is not None:
+    if s is None:
+        if moved:                              # the last correction was never confirmed by a look
+            print(lost)
+            return None
+    else:
         seen = s
         if not seen.centred:
             reach_over(robot, seen.centre)
