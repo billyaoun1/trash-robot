@@ -85,11 +85,11 @@ class Pretend:
         return detect
 
     def scan(self, real_scan, max_scans):
-        def scan(robot, show, verbose=False):
+        def scan(robot, show, verbose=False, **kw):
             self.scans += 1
             if self.scans > max_scans:
                 raise TimeoutError(f"more than {max_scans} scans")
-            return real_scan(robot, show, verbose)
+            return real_scan(robot, show, verbose, **kw)
         return scan
 
     def grasp(self, robot, cls, xy_world):

@@ -27,7 +27,7 @@ import numpy as np
 
 from trash_robot import vision
 from trash_robot.approach import go_to, park_beside
-from trash_robot.config import (AVOID_BIN, AVOID_TRASH, BACKOFF, BIN, BIN_DETECTOR, BIN_EXCLUDE, BIN_SIDE_DIST,
+from trash_robot.config import (AVOID_BIN, AVOID_TRASH, BACKOFF, BIN, BIN_DETECTOR, BIN_EXCLUDE, BIN_HALF_DEPTH, BIN_SIDE_DIST,
                                 HEAD_TILT, MAX_RANGE, MIN_LOOKS, PICK_ORDER, SCAN_STEP_DEG, SCAN_TILTS)
 from trash_robot.grasp import drop, grasp, ready_pose
 
@@ -74,6 +74,8 @@ def look_all(robot, show, verbose=False):
     dets = vision.detect(upright, T, robot.camera)
     if BIN_DETECTOR == "marker":                # the model boxes the bin's marker sheets as trash
         dets = vision.not_on_markers(dets, vision.find_markers(upright))
+    for d in dets:
+        d.seen_from = T[:3, 3]
     b = find_bin(raw, depth, robot.camera, T, verbose)
     if show:
         img = vision.draw(upright, dets)
@@ -99,6 +101,29 @@ def cluster(dets, radius=0.3):
     return [Trash(max(set(cs), key=cs.count), np.mean(xs, axis=0), len(xs)) for cs, xs in groups]
 
 
+def on_bin(d, bin_, margin=0.10):
+    """True if a "trash" sighting is really something on the bin. The model boxes the marker sheets as
+    Paper, also when a sheet is too slanted or far for its marker to be read (not_on_markers only
+    catches the readable ones). Such a sighting gets placed on the floor behind the bin, in the bin's
+    shadow as seen from the camera: the line of sight to that spot runs through the bin."""
+    if d.seen_from is None:
+        return False
+    cam, height = d.seen_from[:2], float(d.seen_from[2])
+    v = d.xy - cam
+    dist = float(np.linalg.norm(v))
+    if not dist > 1e-6:
+        return False
+    u = v / dist
+    w = bin_.xy - cam
+    along = float(w @ u)                                    # how far along the line of sight the bin is
+    radius = BIN_HALF_DEPTH + margin
+    if np.linalg.norm(w - along * u) > radius or dist < along - radius:
+        return False                                        # the line misses the bin, or stops in front of it
+    top = bin_.top_z + 0.10
+    far = (along + radius) * height / (height - top) if height > top + 0.05 else np.inf
+    return dist <= far                                      # beyond `far` the camera sees the floor over the bin
+
+
 def merge_bins(bins):
     """Best bin sighting (most points), averaged with the others that agree with it."""
     if not bins:
@@ -110,8 +135,9 @@ def merge_bins(bins):
                float(np.average([b.top_z for b in agree], weights=w)), int(w.sum()))
 
 
-def scan(robot, show, verbose=False):
-    """Spin a full turn, looking far and near at each heading. -> (list of Trash, Bin or None)."""
+def scan(robot, show, verbose=False, known_bin=None):
+    """Spin a full turn, looking far and near at each heading. -> (list of Trash, Bin or None).
+    Sightings that lie on the bin (this scan's, else known_bin) are dropped."""
     steps = round(360 / SCAN_STEP_DEG)
     tilts = list(SCAN_TILTS)
     dets, bins = [], []
@@ -127,7 +153,14 @@ def scan(robot, show, verbose=False):
         if i < steps - 1:
             robot.turn_by(math.radians(SCAN_STEP_DEG))
     robot.move_head(0.0, HEAD_TILT)
-    return cluster(dets), merge_bins(bins)
+    seen = merge_bins(bins)
+    b = seen if seen is not None else known_bin
+    if b is not None:
+        kept = [d for d in dets if not on_bin(d, b)]
+        if len(kept) < len(dets):
+            print(f"  ({len(dets) - len(kept)} sighting(s) on the bin itself left out)")
+        dets = kept
+    return cluster(dets), seen
 
 
 # --- deciding -------------------------------------------------------------------------------------
@@ -178,7 +211,7 @@ def patrol(robot, show, cycles=None):
     bin_, failed, done = None, [], 0
     while cycles is None or done < cycles:
         print("Scanning...")
-        trash, seen = scan(robot, show)
+        trash, seen = scan(robot, show, known_bin=bin_)
         if seen is not None:
             bin_ = seen
             print(f"  bin at ({bin_.xy[0]:+.2f}, {bin_.xy[1]:+.2f}), top {bin_.top_z:.2f} m")

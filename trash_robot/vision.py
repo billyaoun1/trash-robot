@@ -46,6 +46,7 @@ class Detection:
     box: tuple          # upright-image pixels (x0, y0, x1, y1)
     xy: np.ndarray      # position on the floor, world frame (m); NaN if not placed
     conf: float = 1.0   # model confidence
+    seen_from: np.ndarray | None = None     # where the camera was for this look, world frame (m), if known
 
 
 _model = None
