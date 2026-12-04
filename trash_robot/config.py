@@ -62,6 +62,8 @@ MIN_LOOKS = 2                    # go first for trash seen this many times in a 
                                  # (often not real) only when nothing else is left
 PICK_ORDER = "nearest"           # "nearest": the trash closest to the robot first (short drives, and close
                                  # sightings are the reliable ones); "far_from_bin": farthest from the bin first
+SCAN_EARLY_STOP = True           # once the bin is known, end a scan at the first heading that shows trash
+                                 # seen MIN_LOOKS times, and go for it, instead of finishing the spin
 AVOID_TRASH = 0.30               # m: when driving, keep the base's centre this far from other trash
 AVOID_BIN = 0.60                 # m: ... and this far from the bin's centre (on the way to trash)
 AVOID_MARGIN = 0.10              # m: a detour's waypoint is this much farther out than that

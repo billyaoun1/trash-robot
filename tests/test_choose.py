@@ -75,3 +75,40 @@ def test_trash_near_the_bin_is_still_trash():
     assert not on_bin(seen(5.5, 0.0), FAR_BIN)              # far behind: seen over the top of the bin
     assert not on_bin(seen(-1.0, 0.0), FAR_BIN)             # the other way entirely
     assert not on_bin(vision.Detection("Paper", (0, 0, 1, 1), np.array([2.6, 0.0])), FAR_BIN)   # camera unknown
+
+
+# --- ending a scan early ----------------------------------------------------------------------------
+
+class Spinner:
+    """A robot that only counts its turns."""
+    def __init__(self):
+        self.turns = 0
+
+    def move_head(self, pan, tilt):
+        pass
+
+    def pose(self):
+        return np.zeros(3)
+
+    def turn_by(self, angle):
+        self.turns += 1
+
+
+def looks(monkeypatch, at_heading):
+    """Make every look at heading number `at_heading` (0-based) see one piece of trash at (1, 0)."""
+    robot = Spinner()
+    monkeypatch.setattr(patrol, "look_all", lambda r, show, verbose=False:
+                        ([seen(1.0, 0.0)] if r.turns == at_heading else [], None))
+    return robot
+
+
+def test_scan_stops_at_the_heading_that_shows_trash(monkeypatch):
+    robot = looks(monkeypatch, at_heading=2)
+    found, _ = patrol.scan(robot, False, stop_early=lambda so_far: any(t.n >= 2 for t in so_far))
+    assert robot.turns == 2 and len(found) == 1 and found[0].n == 2
+
+
+def test_scan_goes_all_the_way_round_when_not_asked_to_stop(monkeypatch):
+    robot = looks(monkeypatch, at_heading=2)
+    found, _ = patrol.scan(robot, False)
+    assert robot.turns == round(360 / patrol.SCAN_STEP_DEG) - 1 and len(found) == 1

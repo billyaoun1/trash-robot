@@ -28,7 +28,8 @@ import numpy as np
 from trash_robot import vision
 from trash_robot.approach import go_to, park_beside
 from trash_robot.config import (AVOID_BIN, AVOID_TRASH, BACKOFF, BIN, BIN_DETECTOR, BIN_EXCLUDE, BIN_HALF_DEPTH, BIN_SIDE_DIST,
-                                HEAD_TILT, MAX_RANGE, MIN_LOOKS, PICK_ORDER, SCAN_STEP_DEG, SCAN_TILTS)
+                                HEAD_TILT, MAX_RANGE, MIN_LOOKS, PICK_ORDER, SCAN_EARLY_STOP, SCAN_STEP_DEG,
+                                SCAN_TILTS)
 from trash_robot.grasp import drop, grasp, ready_pose
 
 
@@ -135,12 +136,20 @@ def merge_bins(bins):
                float(np.average([b.top_z for b in agree], weights=w)), int(w.sum()))
 
 
-def scan(robot, show, verbose=False, known_bin=None):
+def scan(robot, show, verbose=False, known_bin=None, stop_early=None):
     """Spin a full turn, looking far and near at each heading. -> (list of Trash, Bin or None).
-    Sightings that lie on the bin (this scan's, else known_bin) are dropped."""
+    Sightings that lie on the bin (this scan's, else known_bin) are dropped. stop_early(trash so far),
+    asked after each heading, ends the spin there when it returns True."""
     steps = round(360 / SCAN_STEP_DEG)
     tilts = list(SCAN_TILTS)
     dets, bins = [], []
+
+    def so_far():
+        """(sightings that aren't on the bin, the bin as seen in this scan or None)."""
+        seen = merge_bins(bins)
+        b = seen if seen is not None else known_bin
+        return (dets if b is None else [d for d in dets if not on_bin(d, b)]), seen
+
     for i in range(steps):
         for tilt in tilts:
             robot.move_head(0.0, tilt)
@@ -150,29 +159,33 @@ def scan(robot, show, verbose=False, known_bin=None):
             if b is not None:
                 bins.append(b)
         tilts.reverse()                         # far, near / near, far: less head travel
+        if stop_early is not None and i < steps - 1 and stop_early(cluster(so_far()[0])):
+            print(f"  (something to pick up after {i + 1} of {steps} headings: not finishing the spin)")
+            break
         if i < steps - 1:
             robot.turn_by(math.radians(SCAN_STEP_DEG))
     robot.move_head(0.0, HEAD_TILT)
-    seen = merge_bins(bins)
-    b = seen if seen is not None else known_bin
-    if b is not None:
-        kept = [d for d in dets if not on_bin(d, b)]
-        if len(kept) < len(dets):
-            print(f"  ({len(dets) - len(kept)} sighting(s) on the bin itself left out)")
-        dets = kept
-    return cluster(dets), seen
+    kept, seen = so_far()
+    if len(kept) < len(dets):
+        print(f"  ({len(dets) - len(kept)} sighting(s) on the bin itself left out)")
+    return cluster(kept), seen
 
 
 # --- deciding -------------------------------------------------------------------------------------
 
-def choose(trash, bin_, robot, failed):
-    """Nearest to the robot first (or farthest from the bin: PICK_ORDER), among the trash seen MIN_LOOKS
-    times or more if there is any; skip what's in the bin and spots we've failed at twice."""
+def pickable(trash, bin_, failed):
+    """The trash worth going for: not in the bin, and not at a spot we've failed at twice."""
     def failures(xy):
         return sum(np.linalg.norm(f - xy) < 0.3 for f in failed)
 
-    cands = [t for t in trash if failures(t.xy) < 2
-             and (bin_ is None or np.linalg.norm(t.xy - bin_.xy) > BIN_EXCLUDE)]
+    return [t for t in trash if failures(t.xy) < 2
+            and (bin_ is None or np.linalg.norm(t.xy - bin_.xy) > BIN_EXCLUDE)]
+
+
+def choose(trash, bin_, robot, failed):
+    """Nearest to the robot first (or farthest from the bin: PICK_ORDER), among the trash seen MIN_LOOKS
+    times or more if there is any; skip what's in the bin and spots we've failed at twice."""
+    cands = pickable(trash, bin_, failed)
     if not cands:
         return None
     cands = [t for t in cands if t.n >= MIN_LOOKS] or cands     # one-look sightings only as a last resort
@@ -211,7 +224,12 @@ def patrol(robot, show, cycles=None):
     bin_, failed, done = None, [], 0
     while cycles is None or done < cycles:
         print("Scanning...")
-        trash, seen = scan(robot, show, known_bin=bin_)
+        # Stop a spin early only once the bin is known: until then the full turn is what finds it, and
+        # what tells the marker sheets from trash.
+        early = None
+        if SCAN_EARLY_STOP and bin_ is not None:
+            early = lambda so_far, b=bin_: any(t.n >= MIN_LOOKS for t in pickable(so_far, b, failed))
+        trash, seen = scan(robot, show, known_bin=bin_, stop_early=early)
         if seen is not None:
             bin_ = seen
             print(f"  bin at ({bin_.xy[0]:+.2f}, {bin_.xy[1]:+.2f}), top {bin_.top_z:.2f} m")
