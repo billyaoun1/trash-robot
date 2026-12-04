@@ -26,6 +26,8 @@ TARGET = seen((1.00, 0.50), 0.066)       # a can lying where the robot went to g
     (seen((1.01, 0.49), 0.066), True),              # same object, same place, same height: missed
     (seen((1.04, 0.53), 0.035), True),              # knocked over next to where it was: still missed
     (seen((1.00, 0.50), 0.275), False),             # trash up at the gripper's height: hanging in the fingers
+    (seen((1.00, 0.50), 0.210), False),             # hanging 9 cm below the gripper: still came up with the hand
+    (seen((1.02, 0.50), 0.120), True),              # a can knocked upright where it lay: taller, but it didn't come up
     (seen((1.30, 0.50), 0.066), False),             # a different piece of trash 30 cm away
 ])
 def test_still_on_floor(monkeypatch, after, on_floor):
@@ -58,29 +60,55 @@ def test_grasp_gives_up_after_enough_misses(monkeypatch, picks, held, attempts):
     assert calls["retreat"] == [not held]            # arm stowed either way; gripper opened only on giving up
 
 
+class Arm:
+    status = {"pos": 0.30}
+
+
+class R:
+    arm = Arm()
+
+
+class Closing(FakeRobot):
+    """A robot that goes through pick()'s moves and ends with the gripper reading `pos`."""
+    r = R()
+
+    def __init__(self, pos):
+        self.pos = pos
+
+    def lift_pos(self):
+        return 0.5
+
+    def lift_to(self, z):
+        pass
+
+    def gripper(self, pos):
+        pass
+
+    def gripper_pos(self):
+        return self.pos
+
+
+def looking(monkeypatch, on_floor):
+    """Script the camera's verdict; count how often it's asked."""
+    asked = []
+    monkeypatch.setattr(grasp, "still_on_floor", lambda *a, **k: asked.append(1) or on_floor)
+    return asked
+
+
 def test_with_the_check_off_a_closed_gripper_counts_as_holding(monkeypatch):
     """HELD_CHECK = "none": pick() never looks, and never reports a miss, whatever the gripper reads."""
-    class Arm:
-        status = {"pos": 0.30}
-
-    class R:
-        arm = Arm()
-
-    class Closing(FakeRobot):
-        r = R()
-
-        def lift_pos(self):
-            return 0.5
-
-        def lift_to(self, z):
-            pass
-
-        def gripper(self, pos):
-            pass
-
-        def gripper_pos(self):
-            return -96                      # all but fully closed: the gripper reading says "missed"
-
     monkeypatch.setattr(grasp, "HELD_CHECK", "none")
-    monkeypatch.setattr(grasp, "still_on_floor", lambda *a, **k: pytest.fail("looked anyway"))
-    assert grasp.pick(Closing(), "Paper", TARGET) is True
+    asked = looking(monkeypatch, on_floor=True)
+    assert grasp.pick(Closing(-96), "Paper", TARGET) is True and not asked
+
+
+@pytest.mark.parametrize("gripper, on_floor, held, looks", [
+    (-60, True, True, 0),       # stopped on something solid: holding, no need to look
+    (-96, False, True, 1),      # closed all the way on something thin, floor clear: holding (the Dec 4 case)
+    (-96, True, False, 1),      # closed all the way and the object is still lying there: the only miss
+    (-100, True, False, 1),
+])
+def test_both_signs_have_to_agree_to_call_a_miss(monkeypatch, gripper, on_floor, held, looks):
+    monkeypatch.setattr(grasp, "HELD_CHECK", "both")
+    asked = looking(monkeypatch, on_floor)
+    assert grasp.pick(Closing(gripper), "Paper", TARGET) is held and len(asked) == looks

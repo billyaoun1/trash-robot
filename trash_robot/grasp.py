@@ -18,7 +18,8 @@ Steps:
      projects near the middle of the YOLO box (within CENTRE_FRAC of its width/height).
   3. Roll the wrist so the fingers close across the object's short side; check once more.
   4. Lower the lift until the grasp centre is just below the top surface, close, lift back up.
-  5. Check it's held (config.HELD_CHECK). "none": no check, it counts as held. "camera": look down again with the gripper camera; if the object
+  5. Check it's held (config.HELD_CHECK). "both": a miss only if the gripper closed all the way and the
+     camera still sees the object on the floor. "none": no check, it counts as held. "camera": look down again with the gripper camera; if the object
      is still lying where it was, it was missed. "gripper": if the gripper closed all the way, it has
      nothing; if it stopped short, it has the object.
   6. Missed? Start over from step 1 (same sequence as the first attempt), hovering over where the gripper
@@ -47,7 +48,8 @@ ARM_RETRACTED = 0.03        # m: arm extension below this counts as fully retrac
 RETRACTED_MIN_Z = 0.25      # m: with the arm retracted, never lower the grasp centre below this (base below)
 BELOW_FINGERS = 0.02        # m: depth points higher than (grasp centre - this) are the gripper itself
 SAME_SPOT = 0.12            # m: held check: an object this close to where the target was is the target
-HANGING = 0.06              # m: held check: an object whose top is within this of the grasp centre's height
+CAME_UP = 0.4              # held check: an object whose top rose by at least this fraction of how far the hand
+                           # was lifted came up with the hand; one still on the floor rose by nothing
                             # is hanging in the gripper, not lying on the floor
 DEBUG_DIR = Path(__file__).resolve().parent.parent / "captures"
 
@@ -270,20 +272,27 @@ def align(robot, cls, show=False):
     return seen
 
 
-def still_on_floor(robot, cls, seen, show=False):
+def still_on_floor(robot, cls, seen, show=False, grasp_z=None):
     """Held check by camera, after closing and lifting back to hover height: is the object still lying
-    where it was? Looks down with the gripper camera exactly as alignment did. If it sees trash on the
-    floor within SAME_SPOT of where the target was, the grasp missed. Trash it sees up at the gripper's
-    own height is the object hanging in the fingers, and seeing nothing means the floor is clear."""
+    where it was? Looks down with the gripper camera exactly as alignment did. Seeing nothing means the
+    floor is clear. Trash it does see is the missed target if it is within SAME_SPOT of where the target
+    was and did not come up with the hand: its top is about as high as before the grasp. The same
+    thing hanging in the fingers has risen with the hand (by CAME_UP of the lift or more), however low
+    in the fingers it hangs. grasp_z: height the grasp centre was lowered to (default: worked out from seen)."""
     s = locate(robot, cls, show=show, note="held check")
     if s is None:
         print("  held check: floor is clear under the gripper")
         return False
     gc_z = robot.T_base(GRASP_CENTER)[2, 3]
+    if grasp_z is None:
+        grasp_z = max(seen.top_z - GRASP_BELOW_TOP, GRASP_MIN_Z)
+    lifted = gc_z - grasp_z                     # how far the hand has come up since it closed
+    rose = s.top_z - seen.top_z                 # how far the top of what it sees is above the target's top before
     moved = float(np.linalg.norm(s.world - seen.world))
-    on_floor = s.top_z < gc_z - HANGING and moved < SAME_SPOT
-    print(f"  held check: sees trash with its top at {s.top_z:.3f} m (gripper at {gc_z:.3f} m), "
-          f"{moved * 100:.0f} cm from where the target was: {'still on the floor' if on_floor else 'not the target on the floor'}")
+    on_floor = moved < SAME_SPOT and rose < CAME_UP * lifted
+    print(f"  held check: sees trash {moved * 100:.0f} cm from where the target was, top at {s.top_z:.3f} m "
+          f"({rose * 100:+.0f} cm; the hand came up {lifted * 100:.0f} cm, gripper at {gc_z:.3f} m): "
+          f"{'still on the floor' if on_floor else 'not the target on the floor'}")
     return on_floor
 
 
@@ -302,22 +311,30 @@ def pick(robot, cls, seen, show=False):
     robot.gripper(GRIPPER_CLOSE)
     robot.lift_to(PREGRASP_LIFT)
 
-    # Is it in the gripper? If the fingers closed all the way, there's nothing between them.
-    # Read after lifting: an object that slipped out lets them finish closing.
+    # Is it in the gripper? Two signs, neither good enough alone (robot, Dec 4): the fingers stopping short
+    # of fully closed is solid proof of holding something, but on thin or soft things they close all the
+    # way anyway; the camera can be fooled once in a while. A wrong "missed" is the costly mistake (the
+    # robot opens its hand and drops what it holds), so "both" calls a miss only when the two agree.
+    # Read the gripper after lifting: an object that slipped out lets it finish closing.
     pos = robot.gripper_pos()
-    held = pos > GRIPPER_CLOSE + GRIPPER_CLOSED_TOL
+    stopped_short = pos > GRIPPER_CLOSE + GRIPPER_CLOSED_TOL
     print(f"  gripper at {pos:.0f} (fully closed is {GRIPPER_CLOSE}): "
-          f"{'stopped short: holding it' if held else 'closed all the way: missed'}")
+          f"{'stopped short of closed: something is in it' if stopped_short else 'closed all the way'}")
     if HELD_CHECK == "none":
-        # Neither check has been reliable enough to act on: a wrong "missed" makes the robot open its hand
-        # and drop what it holds. Carry on as if it's held; after a real miss the next scan finds it again.
         held = True
         print("  -> taking it as held (HELD_CHECK is off)")
+    elif HELD_CHECK == "gripper":
+        held = stopped_short
+        print(f"  -> {'holding it' if held else 'missed'} (by gripper)")
     elif HELD_CHECK == "camera":
-        # The gripper reading alone hasn't been reliable, so the camera decides: the object either is
-        # still lying on the floor under the gripper, or it isn't.
-        held = not still_on_floor(robot, cls, seen, show)
+        held = not still_on_floor(robot, cls, seen, show, grasp_z=z_goal)
         print(f"  -> {'holding it' if held else 'missed'} (by camera)")
+    elif stopped_short:                         # "both"
+        held = True
+        print("  -> holding it (the gripper stopped on it)")
+    else:
+        held = not still_on_floor(robot, cls, seen, show, grasp_z=z_goal)
+        print(f"  -> {'holding it (the gripper closed, but the object is off the floor)' if held else 'missed (the gripper closed, and the object is still on the floor)'}")
     return held
 
 def drop(robot, xy_base, top_z):
