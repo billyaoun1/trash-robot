@@ -28,7 +28,7 @@ import numpy as np
 from trash_robot import vision
 from trash_robot.approach import go_to, park_beside
 from trash_robot.config import (AVOID_BIN, AVOID_TRASH, BACKOFF, BIN, BIN_DETECTOR, BIN_EXCLUDE, BIN_SIDE_DIST,
-                                HEAD_TILT, MAX_RANGE, MIN_LOOKS, SCAN_STEP_DEG, SCAN_TILTS)
+                                HEAD_TILT, MAX_RANGE, MIN_LOOKS, PICK_ORDER, SCAN_STEP_DEG, SCAN_TILTS)
 from trash_robot.grasp import drop, grasp, ready_pose
 
 
@@ -133,8 +133,8 @@ def scan(robot, show, verbose=False):
 # --- deciding -------------------------------------------------------------------------------------
 
 def choose(trash, bin_, robot, failed):
-    """Farthest from the bin first, among the trash seen MIN_LOOKS times or more if there is any; skip
-    what's in the bin and spots we've failed at twice."""
+    """Nearest to the robot first (or farthest from the bin: PICK_ORDER), among the trash seen MIN_LOOKS
+    times or more if there is any; skip what's in the bin and spots we've failed at twice."""
     def failures(xy):
         return sum(np.linalg.norm(f - xy) < 0.3 for f in failed)
 
@@ -143,7 +143,7 @@ def choose(trash, bin_, robot, failed):
     if not cands:
         return None
     cands = [t for t in cands if t.n >= MIN_LOOKS] or cands     # one-look sightings only as a last resort
-    if bin_ is None:
+    if bin_ is None or PICK_ORDER == "nearest":
         here = robot.pose()[:2]
         return min(cands, key=lambda t: np.linalg.norm(t.xy - here))
     return max(cands, key=lambda t: np.linalg.norm(t.xy - bin_.xy))

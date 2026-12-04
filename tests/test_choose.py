@@ -1,6 +1,7 @@
 """Which piece of trash the patrol goes for (patrol.choose): no robot or sim needed."""
 import numpy as np
 
+from trash_robot import patrol
 from trash_robot.patrol import Bin, Trash, choose
 
 
@@ -29,7 +30,13 @@ def test_one_look_sighting_is_still_picked_when_it_is_all_there_is():
     assert choose([only], BIN, Standing(), []) is only
 
 
-def test_among_well_seen_trash_the_farthest_from_the_bin_goes_first():
+def test_among_well_seen_trash_the_nearest_to_the_robot_goes_first():
+    near, far = trash(0.5, 0.0, 3), trash(2.0, -1.0, 2)
+    assert choose([far, near], BIN, Standing(), []) is near
+
+
+def test_far_from_bin_order_can_be_switched_back_on(monkeypatch):
+    monkeypatch.setattr(patrol, "PICK_ORDER", "far_from_bin")
     near, far = trash(0.5, 0.0, 3), trash(2.0, -1.0, 2)
     assert choose([near, far], BIN, Standing(), []) is far
 

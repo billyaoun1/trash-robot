@@ -5,7 +5,8 @@ SCENE_FILE = Path(__file__).resolve().parent.parent / "scenes" / "trash_scene.xm
 MODEL_FILE = Path(__file__).resolve().parent.parent / "waste_detection_model.pt"   # YOLO waste detector
 
 TRASH = ["bottle", "can", "orange", "block"]   # objects in the sim scene
-TARGETS = ["Glass", "Metal", "Paper", "Plastic", "Waste"]   # model classes to pick up (all of them)
+TARGETS = ["Glass", "Paper", "Plastic", "Waste"]   # model classes to pick up. "Metal" is left out: in WVH 102
+                                 # (Dec 4) the model called a wall 2 m away Metal, six times in one scan
 DETECT_CONF = 0.25               # minimum YOLO confidence
 OBJECT_RADIUS = 0.04             # m: floor contact (box bottom) -> object centre
 
@@ -56,6 +57,8 @@ SCAN_TILTS = (-0.5, -1.0)        # rad: look far, then near, at every heading
 MAX_RANGE = 4.0                  # m: ignore detections farther than this (too unreliable)
 MIN_LOOKS = 2                    # go first for trash seen this many times in a scan; one-look sightings
                                  # (often not real) only when nothing else is left
+PICK_ORDER = "nearest"           # "nearest": the trash closest to the robot first (short drives, and close
+                                 # sightings are the reliable ones); "far_from_bin": farthest from the bin first
 AVOID_TRASH = 0.30               # m: when driving, keep the base's centre this far from other trash
 AVOID_BIN = 0.60                 # m: ... and this far from the bin's centre (on the way to trash)
 AVOID_MARGIN = 0.10              # m: a detour's waypoint is this much farther out than that
