@@ -180,9 +180,11 @@ def _centred(robot, obj, T, top_z):
             and abs(v - (v0 + v1) / 2) < CENTRE_FRAC * (v1 - v0))
 
 
-def reach_over(robot, xy):
-    """Put the grasp centre above base-frame point xy: arm extension for y, base drive for x."""
-    gc = robot.T_base(GRASP_CENTER)[:3, 3]
+def reach_over(robot, xy, gc=None):
+    """Put the grasp centre above base-frame point xy: arm extension for y, base drive for x.
+    gc: where the grasp centre counts as being (default: where it is now). drop() passes where it is
+    with the hand pointing down, then makes the reach with the hand raised."""
+    gc = robot.T_base(GRASP_CENTER)[:3, 3] if gc is None else gc
     arm = robot.r.arm.status["pos"]
     ext = arm + (gc[1] - xy[1])                # arm extends along base -y
     if not 0.0 <= ext <= ARM_MAX:
@@ -314,22 +316,30 @@ def pick(robot, cls, seen, show=False):
     return held
 
 def drop(robot, xy_base, top_z):
-    """Let go over a bin whose top is at top_z (base-frame xy). Lift until the down-pointing hand is
-    DROP_CLEARANCE above the top, raise the hand level (so nothing hangs below the arm), reach over,
-    open; then back the same way."""
+    """Let go over a bin whose top is at top_z (base-frame xy).
+
+    Lift until the down-pointing hand is DROP_CLEARANCE above the top. Raise the hand level
+    (DROP_PITCH) for the trip over the rim, so nothing hangs below the arm; reach until the wrist is
+    over the bin's centre; point the hand down again, which swings it to straight above the centre,
+    and open. Back the same way."""
     z_goal = top_z + DROP_CLEARANCE
     gc_z = robot.T_base(GRASP_CENTER)[2, 3]
     lift = robot.lift_pos() + (z_goal - gc_z)
     if lift > MAX_LIFT:
         print(f"  bin too tall for the lift (needs {lift:.2f} m); dropping from {MAX_LIFT} m")
     robot.lift_to(min(lift, MAX_LIFT))         # up before anything swings or reaches out towards the bin
-    robot.wrist(wrist_pitch=DROP_PITCH)        # hand level: the fingers and the item no longer hang below the arm
-    reach_over(robot, xy_base)                 # works from where the grasp centre is now, so it allows for the pitch
-    print(f"  dropping from {robot.T_base(GRASP_CENTER)[2, 3]:.2f} m (bin top {top_z:.2f} m)")
+    hand_down = robot.T_base(GRASP_CENTER)[:3, 3]           # where the reach is measured from
+    robot.wrist(wrist_pitch=DROP_PITCH)        # hand level: the fingers and the item don't hang below the arm
+    reach_over(robot, xy_base, gc=hand_down)   # ... so that the hand is over the centre once it points down again
+    robot.wrist(wrist_pitch=PITCH_DOWN)
+    gc = robot.T_base(GRASP_CENTER)[:3, 3]
+    print(f"  dropping from {gc[2]:.2f} m (bin top {top_z:.2f} m), arm out {robot.r.arm.status['pos']:.2f} m, "
+          f"hand {np.linalg.norm(gc[:2] - np.asarray(xy_base)[:2]) * 100:.0f} cm from the bin's centre by its own reckoning")
     robot.gripper(GRIPPER_OPEN)
     time.sleep(1.0)
+    robot.wrist(wrist_pitch=DROP_PITCH)        # level again to come back over the rim
     robot.arm_to(0.0)
-    robot.wrist(wrist_pitch=PITCH_DOWN, wrist_roll=0.0)    # hand down again while still up high, clear of the rim
+    robot.wrist(wrist_pitch=PITCH_DOWN, wrist_roll=0.0)    # down while still up high, clear of the rim
     robot.lift_to(PREGRASP_LIFT)
 
 

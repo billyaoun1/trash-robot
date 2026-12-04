@@ -53,14 +53,15 @@ class Recorder:
         self.log.append(("drive", d))
 
 
-def test_drop_lifts_then_levels_the_hand_then_reaches_and_comes_back_the_same_way(monkeypatch):
+def test_drop_goes_over_the_rim_with_the_hand_level_and_lets_go_with_it_pointing_down(monkeypatch):
     monkeypatch.setattr(grasp.time, "sleep", lambda s: None)
     robot, rim = Recorder(), 0.50
     grasp.drop(robot, (0.0, -0.50), rim)
     kinds = [step[0] for step in robot.log]
-    assert kinds == ["lift", "pitch", "arm", "open", "arm", "pitch", "lift"]
-    up, level, out, opened, back, down, lowered = robot.log
+    assert kinds == ["lift", "pitch", "arm", "pitch", "open", "pitch", "arm", "pitch", "lift"]
+    up, level, out, down, opened, level2, back, down2, lowered = robot.log
     assert up[1] == round(rim + DROP_CLEARANCE + HAND, 3)       # down-pointing hand DROP_CLEARANCE above the rim
-    assert level[1] == DROP_PITCH and down[1] == grasp.PITCH_DOWN
-    assert opened[1] >= rim + DROP_CLEARANCE and abs(opened[2] - 0.50) < 1e-6    # over the bin's centre, well above it
+    assert level[1] == level2[1] == DROP_PITCH and down[1] == down2[1] == grasp.PITCH_DOWN
+    assert out[1] == round(0.50 - BESIDE, 3)                    # the reach is the one for a down-pointing hand
+    assert abs(opened[1] - (rim + DROP_CLEARANCE)) < 1e-6 and abs(opened[2] - 0.50) < 1e-6   # straight above the centre
     assert back[1] == 0.0 and lowered[1] == PREGRASP_LIFT

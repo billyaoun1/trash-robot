@@ -52,10 +52,10 @@ MAX_LIFT = 1.05                  # m: lift's top, with a little margin
 # Bin + patrol (real robot).
 BIN_SIDE_DIST = 0.65             # m: park with the bin's centre this far to the right: BIN_HALF_DEPTH, half
                                  # the base (0.17), and some room to spare
-DROP_CLEARANCE = 0.25            # m: grasp centre this far above the bin's top, hand still pointing down, before it
-                                 # is raised level (DROP_PITCH) and reaches over
-DROP_PITCH = 0.0                 # rad: wrist pitch for reaching over the bin. 0 = hand level. Pointing down
-                                 # (-1.57) the fingers and the item hang below the arm and caught the rim (Dec 4)
+DROP_CLEARANCE = 0.25            # m: grasp centre this far above the bin's top, hand pointing down, when letting go
+DROP_PITCH = 0.0                 # rad: wrist pitch for the trip over the rim. 0 = hand level. Pointing down
+                                 # (-1.57) the fingers and the item hang below the arm and caught the rim (Dec 4).
+                                 # Over the bin the hand points down again to let go
 BIN_EXCLUDE = 0.55               # m: ignore trash this close to the bin's centre (it's what we just dropped)
 BACKOFF = 0.7                    # m: back away from the bin this far before scanning
 SCAN_STEP_DEG = 40               # spin this much between looks (head camera sees ~42 deg across)
