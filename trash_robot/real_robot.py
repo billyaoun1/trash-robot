@@ -14,7 +14,7 @@ import cv2
 import numpy as np
 
 from trash_robot import vision
-from trash_robot.config import HEAD_TILT, TURN_SLIP
+from trash_robot.config import HEAD_TILT, TURN_SLIP, WRIST_ROLL_OFFSET
 from trash_robot.motion import Driver
 
 HEAD_CAMERA_LINK = "camera_color_optical_frame"
@@ -211,9 +211,10 @@ class RealRobot(Driver):
     MAX_V, MAX_W = 0.15, 0.5   # slower than the sim for first tests
     FACE_TOL = 0.03
 
-    def __init__(self, headless=False, turn_slip=None):
+    def __init__(self, headless=False, turn_slip=None, roll_offset=None):
         import stretch_body.robot
         self.r = stretch_body.robot.Robot()
+        self.roll_offset = WRIST_ROLL_OFFSET if roll_offset is None else roll_offset
         self.set_turn_slip(TURN_SLIP if turn_slip is None else turn_slip)
         self.urdf = find_urdf()
         self._fk = {}
@@ -294,7 +295,7 @@ class RealRobot(Driver):
         q = {"joint_lift": self.r.lift.status["pos"],
              "joint_head_pan": self._head("head_pan"), "joint_head_tilt": self._head("head_tilt"),
              "joint_wrist_yaw": eoa["wrist_yaw"]["pos"], "joint_wrist_pitch": eoa["wrist_pitch"]["pos"],
-             "joint_wrist_roll": eoa["wrist_roll"]["pos"]}
+             "joint_wrist_roll": eoa["wrist_roll"]["pos"] + self.roll_offset}
         q.update({f"joint_arm_l{i}": arm / 4 for i in range(4)})   # telescoping: 4 equal segments
         return q
 
@@ -364,8 +365,26 @@ class RealRobot(Driver):
         self.r.push_command()
         return self._wait_joint(lambda: self.r.arm.status["pos"], ext, 0.01, timeout=15)
 
+    def _roll_command(self, roll):
+        """What to send the roll servo so the hand's real roll is `roll`: the servo reads roll_offset
+        low. If that is past the servo's limits, half a turn the other way: the two fingers are alike,
+        and the kinematics read the real roll back, so the camera's place stays right."""
+        cmd = roll - self.roll_offset
+        try:
+            lo, hi = self.r.end_of_arm.get_joint("wrist_roll").get_soft_motion_limits()
+            lo, hi = float(lo), float(hi)
+        except Exception:
+            lo, hi = -2.9, 2.9
+        if not lo <= cmd <= hi:
+            other = cmd - math.copysign(math.pi, cmd)
+            cmd = other if lo <= other <= hi else min(max(cmd, lo), hi)
+        return cmd
+
     def wrist(self, **goals):
-        """e.g. wrist(wrist_yaw=0, wrist_pitch=-1.57, wrist_roll=0). Moves together, waits for all."""
+        """e.g. wrist(wrist_yaw=0, wrist_pitch=-1.57, wrist_roll=0). Moves together, waits for all.
+        Angles are the hand's real ones: the roll servo's offset (config.WRIST_ROLL_OFFSET) is taken out here."""
+        if "wrist_roll" in goals and self.roll_offset:
+            goals = dict(goals, wrist_roll=self._roll_command(goals["wrist_roll"]))
         for joint, goal in goals.items():
             self.r.end_of_arm.move_to(joint, float(goal))
         return all([self._wait_joint(lambda j=j: self.r.end_of_arm.status[j]["pos"], g, 0.05, timeout=8)

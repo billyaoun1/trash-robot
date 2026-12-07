@@ -1,4 +1,5 @@
 """Settings."""
+import os
 from pathlib import Path
 
 SCENE_FILE = Path(__file__).resolve().parent.parent / "scenes" / "trash_scene.xml"
@@ -23,11 +24,18 @@ SIM_BIN_HALF_DEPTH = 0.20        # m: the same for the bin in the sim scene
 BIN_RIM_ABOVE_MARKER = 0.025     # m: bin rim above the black square's top edge. 0.025 = the printed
                                  # sheet taped with its top edge at the rim
 
-TURN_SLIP = 1.0                  # how far the wheels say the robot turned / how far it really turned.
+TURN_SLIP = float(os.environ.get("TRASH_TURN_SLIP", 1.0))   # how far the wheels say the robot turned / how far it really turned.
                                  # 1.0 on a hard floor. On carpet the wheels slip in a turn and the robot
                                  # turns less than it thinks, so everything it remembers (the bin!) ends up
                                  # off to one side. Measure it on the floor you're on:
-                                 # `python3 -m trash_robot.turn_test`
+                                 # `python3 -m trash_robot.turn_test`. TRASH_TURN_SLIP=1.1 in the
+                                 # environment tries a value for one command
+WRIST_ROLL_OFFSET = float(os.environ.get("TRASH_WRIST_ROLL_OFFSET", 0.0))
+                                 # rad: the wrist's real roll minus the roll it reports. On Monadnock the hand
+                                 # hangs twisted when told roll 0, so the gripper camera's view is turned and
+                                 # every correction over an object goes off at an angle (about 60 deg in the
+                                 # Dec 4 and Dec 7 traces: the hand circles the object instead of closing in).
+                                 # Measure it: `python3 -m trash_robot.wrist_check`
 
 HEAD_TILT = -0.8                 # rad; camera sees the floor from ~0.25 m to ~6 m
 
