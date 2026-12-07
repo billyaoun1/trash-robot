@@ -14,7 +14,7 @@ import cv2
 import numpy as np
 
 from trash_robot import vision
-from trash_robot.config import HEAD_TILT
+from trash_robot.config import HEAD_TILT, TURN_SLIP
 from trash_robot.motion import Driver
 
 HEAD_CAMERA_LINK = "camera_color_optical_frame"
@@ -211,14 +211,28 @@ class RealRobot(Driver):
     MAX_V, MAX_W = 0.15, 0.5   # slower than the sim for first tests
     FACE_TOL = 0.03
 
-    def __init__(self, headless=False):
+    def __init__(self, headless=False, turn_slip=None):
         import stretch_body.robot
         self.r = stretch_body.robot.Robot()
+        self.set_turn_slip(TURN_SLIP if turn_slip is None else turn_slip)
         self.urdf = find_urdf()
         self._fk = {}
         self.cam = None
         self.gcam = None
         self.camera = None
+
+    def set_turn_slip(self, slip):
+        """Tell the odometry the robot really turns 1/slip as far as its wheels say (config.TURN_SLIP).
+        stretch_body gets the heading from the two wheels' travel and the distance between them, so a
+        wheel separation `slip` times wider is the same thing. Call once, before start()."""
+        if slip == 1.0:
+            return
+        base = self.r.base
+        wide = base.params["wheel_separation_m"] * slip
+        base.params["wheel_separation_m"] = wide            # velocity commands read this
+        if hasattr(base, "wheel_separation_m"):
+            base.wheel_separation_m = wide                   # the odometry reads this copy
+        print(f"Turn slip {slip:.3f}: counting the wheels as {wide:.3f} m apart")
 
     def start(self):
         if not self.r.startup():

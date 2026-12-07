@@ -23,6 +23,12 @@ SIM_BIN_HALF_DEPTH = 0.20        # m: the same for the bin in the sim scene
 BIN_RIM_ABOVE_MARKER = 0.025     # m: bin rim above the black square's top edge. 0.025 = the printed
                                  # sheet taped with its top edge at the rim
 
+TURN_SLIP = 1.0                  # how far the wheels say the robot turned / how far it really turned.
+                                 # 1.0 on a hard floor. On carpet the wheels slip in a turn and the robot
+                                 # turns less than it thinks, so everything it remembers (the bin!) ends up
+                                 # off to one side. Measure it on the floor you're on:
+                                 # `python3 -m trash_robot.turn_test`
+
 HEAD_TILT = -0.8                 # rad; camera sees the floor from ~0.25 m to ~6 m
 
 HEAD_PANS = (-1.1, -0.55, 0.0, 0.55, 1.1)
