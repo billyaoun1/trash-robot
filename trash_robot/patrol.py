@@ -203,11 +203,17 @@ def deliver(robot, show, bin_, avoid=()):
     latest = {"bin": bin_}
 
     def relook(xy):
-        _, b = look_all(robot, show)
-        if b is not None and np.linalg.norm(b.xy - xy) < 0.6:
-            latest["bin"] = b
-            return b.xy
-        return xy
+        _, b = look_all(robot, show, verbose=True)
+        if b is None:
+            print("  bin re-look: no marker read; keeping the last position")
+            return xy
+        moved = float(np.linalg.norm(b.xy - xy))
+        if moved >= 0.6:
+            print(f"  bin re-look: ({b.xy[0]:+.2f}, {b.xy[1]:+.2f}) is {moved:.2f} m from the last position; ignored")
+            return xy
+        print(f"  bin re-look: ({b.xy[0]:+.2f}, {b.xy[1]:+.2f}), top {b.top_z:.2f} m, {moved * 100:.0f} cm from the last position")
+        latest["bin"] = b
+        return b.xy
 
     print(f"To the bin at ({bin_.xy[0]:+.2f}, {bin_.xy[1]:+.2f})")
     go_to(robot, bin_.xy, avoid)
