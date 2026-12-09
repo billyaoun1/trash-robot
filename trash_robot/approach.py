@@ -12,8 +12,8 @@ import os
 import cv2
 import numpy as np
 
-from trash_robot import lidar, vision
-from trash_robot.config import ARM_X, AVOID_MARGIN, HEAD_PANS, REFINE_AT, SIDE_DIST
+from trash_robot import lidar, planner, vision
+from trash_robot.config import ARM_X, AVOID_MARGIN, HEAD_PANS, PLAN_BACKUP, PLAN_REPLANS, REFINE_AT, SIDE_DIST
 
 
 def look(robot, show):
@@ -104,16 +104,61 @@ def stop_point(here, xy, dist, avoid):
     return xy + dist * back
 
 
+def cut_at(start, legs, xy, dist):
+    """The waypoints up to where the path first comes within `dist` of xy (ending exactly there). A
+    route round something can reach the circle from another side than the straight line would."""
+    pts = [np.asarray(start, float)] + [np.asarray(p, float) for p in legs]
+    for i, (a, b) in enumerate(zip(pts, pts[1:])):
+        d, f = b - a, a - xy                    # points a + t d, t in [0, 1]; |a + t d - xy| = dist where
+        A, B, C = d @ d, 2 * f @ d, f @ f - dist ** 2       # A t^2 + B t + C = 0
+        if C <= 0:
+            t = 0.0                             # a is already within reach
+        elif A == 0 or B * B - 4 * A * C < 0:
+            continue                            # this leg never comes within reach
+        else:
+            t = (-B - np.sqrt(B * B - 4 * A * C)) / (2 * A)
+            if not 0 <= t <= 1:
+                continue
+        return pts[1:i + 1] + [a + t * d]
+    return legs
+
+
 def go_to(robot, xy, avoid=()):
-    """Drive to REFINE_AT short of xy if it's farther than that (park_beside does the rest), going
-    round the (xy, radius) things in `avoid` (other trash, the bin) instead of through them."""
+    """Drive to REFINE_AT short of xy if it's farther than that (park_beside does the rest).
+
+    With a lidar map, the route is planned on it (planner.plan): round walls and furniture the lidar
+    has seen, and the (xy, radius) things in `avoid` (other trash, the bin), keeping a margin. If the
+    safety stop blocks a leg, the obstacle is in the map by then: back up PLAN_BACKUP (it stopped right
+    up against it, too close to turn) and plan again, PLAN_REPLANS times.
+    Without a map (no lidar), or if the map shows no way through, the old route() round `avoid` only.
+    """
     here = robot.pose()[:2]
-    if np.linalg.norm(xy - here) > REFINE_AT:
-        legs = route(here, stop_point(here, xy, REFINE_AT, avoid), avoid)
+    if np.linalg.norm(xy - here) <= REFINE_AT:
+        return
+    goal = stop_point(here, xy, REFINE_AT, avoid)
+    for attempt in range(PLAN_REPLANS + 1):
+        robot.update_map()
+        here = robot.pose()[:2]
+        legs = planner.plan(robot.lidar_map, here, goal, avoid) if robot.lidar_map is not None else None
+        if legs is None:
+            if robot.lidar_map is not None:
+                print("  planner: no way through on the map; trying the direct route")
+            legs = route(here, goal, avoid)
+        legs = cut_at(here, legs, xy, REFINE_AT)
         if len(legs) > 1:
-            print(f"  going round {len(legs) - 1} thing(s) on the way")
-        for point in legs:
-            robot.drive_to(point)
+            print(f"  going round things: {len(legs)} legs")
+        try:
+            for point in legs:
+                robot.drive_to(point)
+            return
+        except lidar.Blocked:
+            if attempt == PLAN_REPLANS:
+                raise
+            print("  blocked on the way: backing up and planning again round it")
+            try:
+                robot.drive_straight(-PLAN_BACKUP)     # room to turn: it stopped right up against it
+            except lidar.Blocked:
+                pass                                   # boxed in behind too: plan from here
 
 
 def main():

@@ -49,18 +49,22 @@ class FakeBot(motion.Driver):
     def lidar_scan(self):
         c, s = math.cos(self.th), math.sin(self.th)
         o = np.array([self.x, self.y]) + np.array([[c, -s], [s, c]]) @ lidar.LIDAR_XY
-        ranges = np.full(len(ANGLES), np.nan)
-        for i, a in enumerate(ANGLES):
-            d = np.array([math.cos(a + self.th), math.sin(a + self.th)])
-            for p, q in self.walls:
-                p, q = np.asarray(p, float), np.asarray(q, float)
-                m = np.array([d, p - q]).T
-                if abs(np.linalg.det(m)) < 1e-12:
-                    continue
-                t, u = np.linalg.solve(m, p - o)
-                if t > 0 and 0 <= u <= 1 and not t >= np.nan_to_num(ranges[i], nan=np.inf):
-                    ranges[i] = t
-        return ANGLES, ranges
+        if not self.walls:
+            return ANGLES, np.full(len(ANGLES), np.nan)
+        D = np.stack([np.cos(ANGLES + self.th), np.sin(ANGLES + self.th)], axis=1)[:, None, :]   # (n, 1, 2)
+        P = np.array([w[0] for w in self.walls], float)[None]                                   # (1, m, 2)
+        E = np.array([w[1] for w in self.walls], float)[None] - P
+
+        def cross(a, b):
+            return a[..., 0] * b[..., 1] - a[..., 1] * b[..., 0]
+
+        den = cross(D, E)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            t = cross(P - o, E) / den          # along the beam
+            u = cross(P - o, D) / den          # along the wall
+        t = np.where((np.abs(den) > 1e-12) & (t > 0) & (u >= 0) & (u <= 1), t, np.inf)
+        r = t.min(axis=1)
+        return ANGLES, np.where(np.isfinite(r), r, np.nan)
 
     def front_gap(self):
         """Distance from the base's front edge to the nearest wall straight ahead."""

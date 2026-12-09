@@ -90,3 +90,14 @@ MAP_RESOLUTION = 0.05            # m per cell
 REAL_LIDAR_PORT = "/dev/hello-lrf"
 REAL_LIDAR_CLOCKWISE = True      # the RPLidar reports angles clockwise
 REAL_LIDAR_OFFSET_DEG = 180.0    # base-frame angle of the lidar's 0 deg (it's mounted turned round: URDF joint_laser)
+
+# Path planning on the lidar map (planner.py), used by approach.go_to for every long drive.
+PLAN_ROBOT_RADIUS = 0.37         # m: keep the base's centre this far from lidar obstacles (its farthest corner;
+                                 # it turns on the spot)
+PLAN_CLEAR_MARGIN = 0.30         # m: closer than this (beyond PLAN_ROBOT_RADIUS) to something costs extra...
+PLAN_CLEAR_WEIGHT = 4.0          # ... up to this many times the distance, right next to it
+PLAN_GOAL_SNAP = 0.5             # m: a goal inside an obstacle's zone moves to the nearest free spot this close
+PLAN_WINDOW_PAD = 2.0            # m: search this far round the start and goal
+PLAN_REPLANS = 2                 # a drive the safety stop blocks: add it to the map and plan again this many times
+PLAN_BACKUP = 0.25               # m: after a blocked drive, back up this far (if clear) before planning again,
+                                 # to leave room to turn away from what's in the way

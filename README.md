@@ -61,6 +61,13 @@ The scene is symlinked into the installed `stretch_mujoco` package's `models/` d
   **Map**: an occupancy grid built from every scan while standing still or driving, saved after each
   patrol scan to `captures/lidar_map.png` (and shown in a window with a display).
   Settings: `config.SAFETY_*`, `config.MAP_*`, `config.LIDAR_*`. `robot.safety = False` drives blind.
+- `planner.py`: route planning on the lidar map, used for every long drive (`approach.go_to`: to trash and
+  to the bin). A* on the grid, with obstacles grown by the robot's turning radius (0.37 m) and the low
+  trash / bin keep-out circles patrol passes in (the lidar can't see low trash); steps near things cost
+  more, so routes keep a margin when there's room; then straightened into a few legs. Stops where the
+  route first comes within REFINE_AT of the target. If the safety stop blocks a leg: back up 25 cm, plan
+  again round it (twice). No map (no lidar) or no way through: the old `route()`. Settings: `config.PLAN_*`.
+  Positions come from wheel odometry; nothing corrects drift yet, so on the robot the map slowly drifts.
 
 ### Lidar
     python3 -m trash_robot.lidar                 # sim: spin once, print the nearest thing each way, save captures/lidar_map.png
