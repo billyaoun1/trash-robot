@@ -10,6 +10,19 @@ The bin is found by the ArUco markers taped to its sides (`python3 -m trash_robo
 sheets to print; see `config.BIN_*`). `config.BIN_DETECTOR = "rod"` goes back to the first test bin,
 found by its rod's colour.
 
+Driving uses the base **lidar** (one slice 16.6 cm above the floor; details under "How it works"):
+- **Safety stop**: every drive and turn slows near things in its way and stops 10 cm short; it waits 5 s
+  for them to move, then backs up and plans round them.
+- **Lidar map**: an occupancy grid of what the lidar has seen, saved after each patrol scan to
+  `captures/lidar_map.png`.
+- **A\* path planning** on that map for every long drive (to trash and to the bin): round walls and
+  furniture, and round low trash the camera found, keeping a margin; it plans again when the map shows
+  something new in the way. Pictures: "Lidar map and path planning in the sim" below.
+
+Tested in the sim only. **The real robot's lidar is untested**: before relying on it, check the directions
+with `python3 -m trash_robot.lidar --real` (see "Lidar" below). Without a lidar it warns and drives as
+before (no safety stop, the original route round trash and bin).
+
 ## Run
     python3 -m trash_robot.approach                              # with the MuJoCo viewer (run on the VM desktop)
     MUJOCO_GL=osmesa python3 -m trash_robot.approach --headless  # no windows (e.g. over SSH)
@@ -77,6 +90,25 @@ On the real robot the lidar is read with the `rplidar` Python package (`pip inst
 `/dev/hello-lrf`; don't run a ROS lidar node at the same time. This part is **untested on the robot**: if
 `--real` shows the wrong directions, fix `config.REAL_LIDAR_CLOCKWISE` / `REAL_LIDAR_OFFSET_DEG`. With no
 lidar it prints a warning and drives without the safety stop.
+
+### Lidar map and path planning in the sim
+
+The lidar map after a patrol in the sim scene (`captures/lidar_map.png`, written after every patrol scan).
+White = seen free, black = lidar hits, grey = not seen. The bin's walls are at the top, the docking
+station on the left; the green circle and line are the robot and its heading. The red dots are trash the
+camera found: the can, block and orange are lower than the lidar's slice (16.6 cm), so they aren't on the map.
+
+![Lidar map after a sim patrol](docs/images/lidar_map.png)
+
+A* on the lidar map, with a box put between the robot and the trash for the test (not in the scene file).
+Left: the first plan, made from the start. The box hides the bottle (grey wedge = unseen, and unseen counts
+as free), so the plan runs through it. Right: driving, the lidar sees the bottle and then the box's far
+side; each time the map shows the rest of the route blocked, it plans again from where it is (dashed =
+abandoned plans). Red = the path actually driven: it stops 0.52 m from the orange (target 0.5 m for this
+test; normally `REFINE_AT` = 1 m), with no safety stops. Pink = keep-out (obstacles grown by 0.37 m, and
+0.30 m round low trash), beige = extra-cost band, dots = A* cells.
+
+![A* on the lidar map, re-planning round a hidden obstacle](docs/images/astar_lidar_map.png)
 
 ## Tests
     python3 -m pytest tests
