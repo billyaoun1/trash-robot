@@ -89,6 +89,10 @@ class Blocked(RuntimeError):
     """Something stayed in the way of a drive; the robot has stopped short of it."""
 
 
+class PathBlocked(Blocked):
+    """The map now shows something on the rest of the planned route (it wasn't seen when planning)."""
+
+
 # --- map ------------------------------------------------------------------------------------------
 
 class OccupancyGrid:

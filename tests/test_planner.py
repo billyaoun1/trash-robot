@@ -118,3 +118,26 @@ def test_stops_where_the_route_first_comes_within_reach():
 
 def test_a_straight_route_is_left_alone():
     assert np.allclose(approach.cut_at((0, 0), [np.array([2.0, 0.0])], np.array([3.0, 0.0]), 1.0), [[2.0, 0.0]])
+
+
+def test_replans_when_something_hidden_behind_an_obstacle_comes_into_view(fake_clock, capsys):
+    # What the sim showed: a box in front hides things behind it, so the first plan runs through them.
+    # Coming round the box the lidar sees them, the map check fails, and it plans again before the
+    # safety stop ever has to step in.
+    box = box_walls(0.6, 0.9, -0.5, 0.5)
+    posts = box_walls(1.35, 1.45, 0.6, 0.7) + box_walls(1.35, 1.45, -0.7, -0.6)   # hidden behind the box
+    bot = make(fake_clock, box_walls(-2, 5, -3, 3) + box + posts)
+    target = np.array([3.0, 0.0])
+    approach.go_to(bot, target)
+    out = capsys.readouterr().out
+    assert "planning again" in out
+    assert "lidar: something" not in out                                 # never needed the safety stop
+    assert abs(np.linalg.norm(target - bot.pose()[:2]) - REFINE_AT) < 0.1
+
+
+def test_no_stop_go_jitter_beside_something(fake_clock, capsys):
+    # Driving straight at a wall: one stop, not a string of stop / creep / stop.
+    bot = make(fake_clock, [((1.0, -2), (1.0, 2))])
+    with pytest.raises(lidar.Blocked):
+        bot.drive_to((2.0, 0.3))
+    assert capsys.readouterr().out.count("lidar: something") == 1

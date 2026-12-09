@@ -101,3 +101,5 @@ PLAN_WINDOW_PAD = 2.0            # m: search this far round the start and goal
 PLAN_REPLANS = 2                 # a drive the safety stop blocks: add it to the map and plan again this many times
 PLAN_BACKUP = 0.25               # m: after a blocked drive, back up this far (if clear) before planning again,
                                  # to leave room to turn away from what's in the way
+SAFETY_RESUME_MARGIN = 0.05      # m: after a safety stop, move again only once there's this much more room
+PLAN_MAP_REPLANS = 5             # the map shows something new on the route while driving: plan again this many times

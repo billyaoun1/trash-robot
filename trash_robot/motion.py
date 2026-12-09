@@ -12,7 +12,7 @@ import time
 import numpy as np
 
 from trash_robot import lidar
-from trash_robot.config import SAFETY_WAIT
+from trash_robot.config import SAFETY_RESUME_MARGIN, SAFETY_STOP_DIST, SAFETY_WAIT
 
 
 def wrap(a):
@@ -27,6 +27,7 @@ class Driver:
     safety = True              # False: drive blind (e.g. reaching into the bin on purpose)
 
     lidar_map = None
+    path_check = None          # set by go_to while following a plan: () -> True while the rest of the route is clear
     _blocked_since = None
     _last_map = -1e9
     _last_w = 0.0
@@ -45,13 +46,25 @@ class Driver:
         self._last_map = self.now()
 
     def _cmd(self, v, w):
-        """set_base_velocity through the safety stop (and feed the map)."""
+        """set_base_velocity through the safety stop (and feed the map).
+
+        Once stopped for something, it only moves again when there's SAFETY_RESUME_MARGIN more room
+        than the stop distance: without that it creeps, stops, creeps (steering nudges the thing in and
+        out of the corridor). Each time the map is updated, path_check (if set) is asked whether the rest
+        of the route is still clear; if not, lidar.PathBlocked so the caller can plan again.
+        """
         scan = self.lidar_scan() if self.safety else None
         if scan is not None:
             if self.now() - self._last_map > self.MAP_EVERY and abs(self._last_w) < self.MAP_MAX_W:
                 self.update_map(scan)
+                if self.path_check is not None and not self.path_check():
+                    self.halt()
+                    raise lidar.PathBlocked("something new on the map is in the way of the route")
             want = (v, w)
-            v, w, gap = lidar.safe_speed(lidar.points(*scan), v, w)
+            pts = lidar.points(*scan)
+            v, w, gap = lidar.safe_speed(pts, v, w)
+            if self._blocked_since is not None and gap <= SAFETY_STOP_DIST + SAFETY_RESUME_MARGIN:
+                v, w = 0.0, 0.0                    # still stopped: wait for clearly more room
             if want != (0.0, 0.0) and (v, w) == (0.0, 0.0):
                 if self._blocked_since is None:
                     self._blocked_since = self.now()

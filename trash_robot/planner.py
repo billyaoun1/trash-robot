@@ -154,3 +154,18 @@ def plan(grid, start, goal, avoid=()):
         return None
     pts = [start] + [win.xy(r, c) for r, c in cells[1:-1]] + [goal]
     return _straighten(win, pts)[1:]
+
+
+def route_clear(grid, here, legs, avoid=()):
+    """True if the route here -> legs[0] -> ... still keeps clear of what the map now shows (and `avoid`).
+    The stretch within PLAN_ROBOT_RADIUS of `here` doesn't count: that's where the robot already is."""
+    pts = [np.asarray(here, float)] + [np.asarray(p, float) for p in legs]
+    lo, hi = np.min(pts, axis=0), np.max(pts, axis=0)
+    win = Window(grid, lo, hi, avoid, pad=PLAN_ROBOT_RADIUS + PLAN_CLEAR_MARGIN)
+    for a, b in zip(pts, pts[1:]):
+        n = max(int(np.linalg.norm(b - a) / (win.res / 2)), 1)
+        for k in range(n + 1):
+            p = a + (b - a) * k / n
+            if np.linalg.norm(p - pts[0]) > PLAN_ROBOT_RADIUS and win.clearance(p) < 0:
+                return False
+    return True

@@ -13,7 +13,8 @@ import cv2
 import numpy as np
 
 from trash_robot import lidar, planner, vision
-from trash_robot.config import ARM_X, AVOID_MARGIN, HEAD_PANS, PLAN_BACKUP, PLAN_REPLANS, REFINE_AT, SIDE_DIST
+from trash_robot.config import (ARM_X, AVOID_MARGIN, HEAD_PANS, PLAN_BACKUP, PLAN_MAP_REPLANS, PLAN_REPLANS,
+                                REFINE_AT, SIDE_DIST)
 
 
 def look(robot, show):
@@ -129,36 +130,53 @@ def go_to(robot, xy, avoid=()):
     With a lidar map, the route is planned on it (planner.plan): round walls and furniture the lidar
     has seen, and the (xy, radius) things in `avoid` (other trash, the bin), keeping a margin. If the
     safety stop blocks a leg, the obstacle is in the map by then: back up PLAN_BACKUP (it stopped right
-    up against it, too close to turn) and plan again, PLAN_REPLANS times.
+    up against it, too close to turn) and plan again, PLAN_REPLANS times. While driving, each map update
+    re-checks the rest of the route; if something newly seen (e.g. hidden behind something when it
+    planned) is in the way, plan again from where it is, PLAN_MAP_REPLANS times.
     Without a map (no lidar), or if the map shows no way through, the old route() round `avoid` only.
     """
     here = robot.pose()[:2]
     if np.linalg.norm(xy - here) <= REFINE_AT:
         return
     goal = stop_point(here, xy, REFINE_AT, avoid)
-    for attempt in range(PLAN_REPLANS + 1):
+    stops = map_replans = 0
+    while True:
         robot.update_map()
         here = robot.pose()[:2]
         legs = planner.plan(robot.lidar_map, here, goal, avoid) if robot.lidar_map is not None else None
-        if legs is None:
+        planned = legs is not None
+        if not planned:
             if robot.lidar_map is not None:
                 print("  planner: no way through on the map; trying the direct route")
             legs = route(here, goal, avoid)
         legs = cut_at(here, legs, xy, REFINE_AT)
         if len(legs) > 1:
             print(f"  going round things: {len(legs)} legs")
+        left = list(legs)                      # what's still ahead, for the path check
+        if planned:
+            robot.path_check = lambda: planner.route_clear(robot.lidar_map, robot.pose()[:2], left, avoid)
         try:
-            for point in legs:
-                robot.drive_to(point)
+            while left:
+                robot.drive_to(left[0])
+                left.pop(0)
             return
+        except lidar.PathBlocked:
+            map_replans += 1
+            if map_replans > PLAN_MAP_REPLANS:
+                raise
+            print("  the map shows something new in the way: planning again")
         except lidar.Blocked:
-            if attempt == PLAN_REPLANS:
+            stops += 1
+            if stops > PLAN_REPLANS:
                 raise
             print("  blocked on the way: backing up and planning again round it")
             try:
+                robot.path_check = None
                 robot.drive_straight(-PLAN_BACKUP)     # room to turn: it stopped right up against it
             except lidar.Blocked:
                 pass                                   # boxed in behind too: plan from here
+        finally:
+            robot.path_check = None
 
 
 def main():
