@@ -72,3 +72,21 @@ SCAN_EARLY_STOP = True           # once the bin is known, end a scan at the firs
 AVOID_TRASH = 0.30               # m: when driving, keep the base's centre this far from other trash
 AVOID_BIN = 0.75                 # m: ... and this far from the bin's centre (on the way to trash)
 AVOID_MARGIN = 0.10              # m: a detour's waypoint is this much farther out than that
+
+# Base lidar (lidar.py): obstacle map + safety stop. The lidar sees one slice 16.6 cm above the floor.
+LIDAR_MIN_RANGE = 0.05           # m: ignore returns closer than this (noise)
+LIDAR_MAX_RANGE = 6.0            # m: ignore returns farther than this; beams with no return clear the map this far
+SAFETY_STOP_DIST = 0.10          # m: stop when something is this close to the base in the direction it's moving
+SAFETY_SLOW_DIST = 0.40          # m: slow down (down to a quarter speed) from this distance
+SAFETY_SIDE_MARGIN = 0.05        # m: the corridor checked ahead/behind is the base's width plus this either side
+SAFETY_LOOKAHEAD = 1.0           # m: only look this far ahead
+SAFETY_TURN_LOOKAHEAD_DEG = 30   # turning on the spot: check the next this-many degrees of the turn
+SAFETY_WAIT = 5.0                # s: wait this long for the way to clear (a person walking past), then give up the drive
+MAP_SIZE = 20.0                  # m: the map is a square this wide, centred where the robot started
+MAP_RESOLUTION = 0.05            # m per cell
+# Real robot lidar (RealRobot.lidar_scan), read with the `rplidar` Python package (pip install rplidar-roboticia).
+# UNTESTED on the robot: check with `python3 -m trash_robot.lidar --real` (hold a hand in front: "nearest ahead"
+# should drop) and fix these two if the directions come out wrong.
+REAL_LIDAR_PORT = "/dev/hello-lrf"
+REAL_LIDAR_CLOCKWISE = True      # the RPLidar reports angles clockwise
+REAL_LIDAR_OFFSET_DEG = 180.0    # base-frame angle of the lidar's 0 deg (it's mounted turned round: URDF joint_laser)

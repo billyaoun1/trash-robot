@@ -54,6 +54,22 @@ The scene is symlinked into the installed `stretch_mujoco` package's `models/` d
 - `sim_patrol.py`: the same loop in the sim with a pretend grasp and drop, to test everything but the hand:
   `MUJOCO_GL=osmesa python3 -m trash_robot.sim_patrol --cycles 4`.
 - `config.py`: distances and head angles.
+- `lidar.py`: the base lidar (one slice 16.6 cm above the floor: walls, furniture, the bin; most trash is
+  below it). **Safety stop**: every drive and turn (`motion.Driver`) slows near things in its way, stops
+  10 cm short of them, waits 5 s for them to move (a person walking past), then gives up with
+  `lidar.Blocked`; patrol then goes back to scanning. Turns check the base's swinging back corners.
+  **Map**: an occupancy grid built from every scan while standing still or driving, saved after each
+  patrol scan to `captures/lidar_map.png` (and shown in a window with a display).
+  Settings: `config.SAFETY_*`, `config.MAP_*`, `config.LIDAR_*`. `robot.safety = False` drives blind.
+
+### Lidar
+    python3 -m trash_robot.lidar                 # sim: spin once, print the nearest thing each way, save captures/lidar_map.png
+    python3 -m trash_robot.lidar --real          # on the robot: same; hold a hand in front and check "nearest ahead" drops
+
+On the real robot the lidar is read with the `rplidar` Python package (`pip install rplidar-roboticia`) from
+`/dev/hello-lrf`; don't run a ROS lidar node at the same time. This part is **untested on the robot**: if
+`--real` shows the wrong directions, fix `config.REAL_LIDAR_CLOCKWISE` / `REAL_LIDAR_OFFSET_DEG`. With no
+lidar it prints a warning and drives without the safety stop.
 
 ## Tests
     python3 -m pytest tests

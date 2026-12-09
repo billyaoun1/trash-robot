@@ -25,7 +25,7 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
-from trash_robot import vision
+from trash_robot import lidar, vision
 from trash_robot.approach import go_to, park_beside
 from trash_robot.config import (AVOID_BIN, AVOID_TRASH, BACKOFF, BIN, BIN_DETECTOR, BIN_EXCLUDE, BIN_HALF_DEPTH, BIN_SIDE_DIST,
                                 HEAD_TILT, MAX_RANGE, MIN_LOOKS, PICK_ORDER, SCAN_EARLY_STOP, SCAN_STEP_DEG,
@@ -171,6 +171,19 @@ def scan(robot, show, verbose=False, known_bin=None, stop_early=None):
     return cluster(kept), seen
 
 
+def save_map(robot, trash, bin_, show, path="captures/lidar_map.png"):
+    """Write (and show) the lidar map with the bin and the trash from the last scan marked on it."""
+    if robot.lidar_map is None:
+        return
+    marks = [(t.xy, (0, 0, 255), t.cls) for t in trash]
+    if bin_ is not None:
+        marks.append((bin_.xy, (255, 128, 0), "bin"))
+    robot.lidar_map.save(path, robot.pose(), marks)
+    if show:
+        cv2.imshow("lidar map", robot.lidar_map.crop(robot.lidar_map.image(robot.pose(), marks)))
+        cv2.waitKey(1)
+
+
 # --- deciding -------------------------------------------------------------------------------------
 
 def pickable(trash, bin_, failed):
@@ -235,6 +248,7 @@ def patrol(robot, show, cycles=None):
             print(f"  bin at ({bin_.xy[0]:+.2f}, {bin_.xy[1]:+.2f}), top {bin_.top_z:.2f} m")
         for t in trash:
             print(f"  {t.cls} at ({t.xy[0]:+.2f}, {t.xy[1]:+.2f}) ({t.n} looks)")
+        save_map(robot, trash, bin_, show)
         target = choose(trash, bin_, robot, failed)
         if target is None:
             print("  nothing to pick up; scanning again")
@@ -244,9 +258,19 @@ def patrol(robot, show, cycles=None):
         print(f"-> {target.cls} at ({target.xy[0]:+.2f}, {target.xy[1]:+.2f})"
               + ("" if target.n >= MIN_LOOKS else f" (seen only {target.n} time(s), but nothing better)"))
         others = [(t.xy, AVOID_TRASH) for t in trash if t is not target]    # don't drive through the rest
-        go_to(robot, target.xy, others + ([] if bin_ is None else [(bin_.xy, AVOID_BIN)]))
-        xy = park_beside(robot, show, target.cls, target.xy)
-        if not grasp(robot, target.cls, xy):
+        try:
+            go_to(robot, target.xy, others + ([] if bin_ is None else [(bin_.xy, AVOID_BIN)]))
+            xy = park_beside(robot, show, target.cls, target.xy)
+        except lidar.Blocked as e:
+            print(f"  lidar: the way to it is blocked ({e}); back to scanning")
+            failed.append(target.xy)
+            continue
+        try:
+            held = grasp(robot, target.cls, xy)
+        except lidar.Blocked as e:
+            print(f"  lidar: blocked while lining up the grasp ({e})")
+            held = False
+        if not held:
             print("  grasp failed; back to scanning")
             failed.append(xy)
             continue
@@ -259,7 +283,15 @@ def patrol(robot, show, cycles=None):
         if bin_ is None:
             print("Can't find the bin (check what capture.py sees of it). Stopping, still holding it.")
             return
-        bin_ = deliver(robot, show, bin_, others)
+        for attempt in range(3):
+            try:
+                bin_ = deliver(robot, show, bin_, others)
+                break
+            except lidar.Blocked as e:
+                print(f"  lidar: the way to the bin is blocked ({e}); trying again")
+        else:
+            print("Can't get to the bin past what's in the way. Stopping, still holding it.")
+            return
         done += 1
         print(f"Delivered {done} so far.")
 

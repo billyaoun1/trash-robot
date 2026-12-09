@@ -5,12 +5,18 @@ import numpy as np
 from stretch_mujoco import utils as sm_utils
 from stretch_mujoco.enums.actuators import Actuators
 from stretch_mujoco.enums.stretch_cameras import StretchCameras
+from stretch_mujoco.enums.stretch_sensors import StretchSensors
 from stretch_mujoco.stretch_mujoco_simulator import StretchMujocoSimulator
 
 from trash_robot import vision
 from trash_robot.config import HEAD_TILT
 from trash_robot.motion import Driver
 from trash_robot.scene import scene_path
+
+
+# The sim's lidar is 360 rangefinders; beam i points 180 + i degrees from straight ahead (counter-
+# clockwise), measured from the model. No return reads -1.
+SIM_LIDAR_ANGLES = np.radians(180.0 + np.arange(360))
 
 
 class Robot(Driver):
@@ -46,6 +52,13 @@ class Robot(Driver):
 
     def set_base_velocity(self, v, w):
         self.sim.set_base_velocity(v, w)
+
+    def lidar_scan(self):
+        try:
+            r = np.asarray(self.sim.pull_sensor_data().get_data(StretchSensors.base_lidar), float)
+        except ValueError:                       # no scan yet
+            return None
+        return SIM_LIDAR_ANGLES, np.where(r < 0, np.nan, r)
 
     def move_head(self, pan, tilt=None):
         self.sim.move_to(Actuators.head_pan, pan)

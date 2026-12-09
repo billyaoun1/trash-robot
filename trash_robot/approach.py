@@ -12,7 +12,7 @@ import os
 import cv2
 import numpy as np
 
-from trash_robot import vision
+from trash_robot import lidar, vision
 from trash_robot.config import ARM_X, AVOID_MARGIN, HEAD_PANS, REFINE_AT, SIDE_DIST
 
 
@@ -167,6 +167,8 @@ def main():
                 print("Grasp failed; repositioning and trying again.")
                 xy = park_beside(robot, show, cls, xy)
             print("Picked it up.")
+    except lidar.Blocked as e:
+        print(f"Stopped: something is in the way ({e}).")
     except ConnectionError:
         print("The simulator stopped mid-run (was the MuJoCo viewer window closed?).")
     finally:

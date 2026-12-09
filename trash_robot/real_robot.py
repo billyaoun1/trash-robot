@@ -228,17 +228,62 @@ class RealRobot(Driver):
             print("Warning: robot isn't homed (run stretch_robot_home.py). Base and head work; the arm won't.")
         self.cam = HeadCamera()
         self.camera = self.cam.intrinsics
+        self._start_lidar()
         if not self.move_head(pan=0.0, tilt=HEAD_TILT):
             raise RuntimeError("head didn't reach its start pose")
 
     def stop(self):
         try:
             self.set_base_velocity(0.0, 0.0)
+            self._stop_lidar()
         finally:
             for c in (self.cam, self.gcam):
                 if c is not None:
                     c.close()
             self.r.stop()
+
+    # --- lidar ---
+
+    def _start_lidar(self):
+        """Read the base lidar in a background thread. Any failure: warn and drive without the safety stop."""
+        import threading
+        from trash_robot.config import REAL_LIDAR_CLOCKWISE, REAL_LIDAR_OFFSET_DEG, REAL_LIDAR_PORT
+        self._scan = None
+        self._lidar = None
+        try:
+            from rplidar import RPLidar
+            self._lidar = RPLidar(REAL_LIDAR_PORT)
+        except Exception as e:      # no package, no device, or it's busy (a ROS lidar node running?)
+            print(f"WARNING: no lidar ({e}). Driving WITHOUT the lidar safety stop.")
+            return
+        sign = -1.0 if REAL_LIDAR_CLOCKWISE else 1.0
+
+        def loop():
+            try:
+                for scan in self._lidar.iter_scans(max_buf_meas=3000, min_len=50):
+                    deg = np.array([m[1] for m in scan])
+                    mm = np.array([m[2] for m in scan])
+                    angles = np.radians(REAL_LIDAR_OFFSET_DEG + sign * deg)
+                    self._scan = (np.arctan2(np.sin(angles), np.cos(angles)), np.where(mm > 0, mm / 1000.0, np.nan))
+            except Exception as e:
+                if self._lidar is not None:
+                    print(f"WARNING: lidar stopped ({e}). Driving WITHOUT the lidar safety stop.")
+                self._scan = None
+
+        threading.Thread(target=loop, daemon=True).start()
+
+    def _stop_lidar(self):
+        lidar, self._lidar = getattr(self, "_lidar", None), None
+        if lidar is not None:
+            try:
+                lidar.stop()
+                lidar.stop_motor()
+                lidar.disconnect()
+            except Exception:
+                pass
+
+    def lidar_scan(self):
+        return getattr(self, "_scan", None)
 
     def homed(self):
         is_homed = getattr(self.r, "is_homed", None) or getattr(self.r, "is_calibrated", None)
